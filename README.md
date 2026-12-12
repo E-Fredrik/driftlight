@@ -16,6 +16,7 @@ Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, n
   - pinyin, romaji, Hangul and other romanization under lines in scripts without an alphabet
   - an English translation line, translated on your Mac with Apple's Translation framework
   - accent colors taken from the album cover (Spotify only)
+  - a frequency wave under the lyrics, and animation styles that follow the tempo (hype, balanced, chill); in hype, words snap in as they are sung and shout lines slam. Lyric shaking is optional and off by default
 
 ## Requirements
 
@@ -48,6 +49,7 @@ Wallspace clears its cache daily, and only wallpapers you have downloaded there 
 ## Privacy
 
 - Lyrics: the track name, artist and length are sent to lrclib.net to find lyrics.
+- Frequency wave and tempo: the app taps the audio of Spotify or Music only (macOS asks for System Audio Recording permission). It is analysed in memory and never stored or sent. Turn it off in the menu.
 - Album colors: the cover image is fetched from Spotify's image host (`scdn.co`) only.
 - Translation and romanization run on your Mac.
 - Web wallpapers run the page's own code in a web view. Only import ones you trust.

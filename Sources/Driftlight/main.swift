@@ -146,6 +146,22 @@ final class LyricStage: NSView {
     /// Fill inside each word as it is sung, with a hard edge (no lit region ahead of it). When off a word lights up whole
     /// when it starts, which cannot run ahead of a held or stretched word.
     static var sweep = true
+    /// Kick and shake the lyrics themselves on beats, landings and sung words. Off by default.
+    static var thump = false
+    static var title = ""  // the playing song's title, letters only
+    private var sungForce: CGFloat = 1  // extra hit for a shout line
+
+    static func bare(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter }) }
+
+    /// A shout: at most three words that are all capitals ("RUDE!"), or that are the song's title on a song that is not chill.
+    static func isShout(_ line: String) -> Bool {
+        let words = lyricTokens(line).map { $0.text }.filter { !bare($0).isEmpty }
+        guard (1...3).contains(words.count) else { return false }
+        let caps = words.allSatisfy { let l = String($0.filter { $0.isLetter }); return l.count >= 3 && l == l.uppercased() && l != l.lowercased() }
+        return caps || (tempo != .chill && !title.isEmpty && words.allSatisfy { bare($0) == title })
+    }
+    static var punch: CGFloat = 1.15  // how hard hype moves hit; grows with the tempo
+    private var sungHype = false  // this line's words snap in as they are sung instead of fading in up front
     private var current: CALayer?
     private var lastZone = -1
     private var lastStyle = -1
@@ -170,6 +186,23 @@ final class LyricStage: NSView {
             l.removeAnimation(forKey: "transform.scale.sung"); l.removeAnimation(forKey: "position.y.sung")
             let cap = max(0.5, 0.45 + 0.13 * Double(sungChars[i]))
             let s0 = delays[i] - lead, e0 = min(max(delays[i + 1] - lead, s0 + 0.12), s0 + cap)
+            if sungHype {  // hidden until its moment, then snaps in oversized and springs to rest: no fade
+                for key in ["reveal", "snap.transform.scale", "snap.transform.rotation.z", "snap.position.y"] { l.removeAnimation(forKey: key) }
+                let at = max(s0, retiming ? 0 : Double(i) * 0.025)
+                if at > 0 || !retiming {
+                    let hide = CABasicAnimation(keyPath: "opacity")
+                    hide.fromValue = 0; hide.toValue = 0; hide.duration = max(at, 0.001); hide.beginTime = sungNow
+                    l.add(hide, forKey: "reveal")
+                    let tilt: CGFloat = i % 2 == 0 ? 1 : -1
+                    for (key, from) in [("transform.scale", 1.1 * Self.punch * sungForce), ("transform.rotation.z", 0.2 * tilt * Self.punch), ("position.y", -26 * sungK)] {
+                        let a = CASpringAnimation(keyPath: key)
+                        a.fromValue = from; a.toValue = 0; a.isAdditive = true
+                        a.mass = 1; a.stiffness = 520; a.damping = 20; a.duration = a.settlingDuration
+                        a.beginTime = sungNow + at
+                        l.add(a, forKey: "snap." + key)
+                    }
+                }
+            }
             if !Self.sweep {  // the whole word lights up when it starts; the highlighter grows quickly with it
                 if s0 + 0.18 > 0 {
                     let a = CABasicAnimation(keyPath: "opacity")
@@ -198,7 +231,7 @@ final class LyricStage: NSView {
                 a.timingFunction = CAMediaTimingFunction(name: .linear)
                 hl.add(a, forKey: "mark")
             }
-            if !reduce && s0 > (retiming ? 0.05 : Double(i) * 0.055 + 0.25) {  // small pop as the word starts being sung
+            if Self.thump && !reduce && s0 > (retiming ? 0.05 : Double(i) * 0.055 + 0.25) {  // small pop as the word starts being sung
                 func pulse(_ key: String, _ from: CGFloat) {
                     let p = CASpringAnimation(keyPath: key)
                     p.fromValue = from; p.toValue = 0; p.isAdditive = true
@@ -237,7 +270,166 @@ final class LyricStage: NSView {
         }
     }
 
-    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }
+    enum Tempo { case chill, mid, hype }
+    static var tempo = Tempo.mid
+    private var bag: [Int] = []  // hype transitions not used yet, so none repeats until all have played
+    private var beats = 0
+    private var wave: CAShapeLayer?  // one per lyric line: it fades in and out with the line instead of travelling
+    private var shown: [CGFloat] = []  // bar heights on screen, so bars fall softly
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        var depth = CATransform3DIdentity
+        depth.m34 = -1 / 900  // perspective, for the 3D flip
+        layer?.sublayerTransform = depth
+    }
+
+    /// Add `a` to a throwaway layer and remove the layer once it has played.
+    private func burst(_ l: CALayer, _ a: CAAnimation, delay: Double, life: Double) {
+        l.opacity = 0  // model state: gone; only the animation shows it
+        layer?.addSublayer(l)
+        a.beginTime = CACurrentMediaTime() + delay
+        l.add(a, forKey: "burst")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + life + 0.2) { l.removeFromSuperlayer() }
+    }
+
+    private func grow(_ keys: [(String, Any, Any)], _ duration: Double) -> CAAnimationGroup {
+        let g = CAAnimationGroup()
+        g.animations = keys.map { let a = CABasicAnimation(keyPath: $0.0); a.fromValue = $0.1; a.toValue = $0.2; return a }
+        g.duration = duration
+        g.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        return g
+    }
+
+    /// A small, faint shockwave ring.
+    private func ring(at p: CGPoint, color: NSColor, delay: Double) {
+        let c = CAShapeLayer(), r = bounds.width * 0.04
+        c.bounds = CGRect(x: 0, y: 0, width: r * 2, height: r * 2)
+        c.position = p
+        c.path = CGPath(ellipseIn: c.bounds, transform: nil)
+        c.fillColor = nil; c.strokeColor = color.cgColor; c.lineWidth = 2
+        burst(c, grow([("transform.scale", 0.3, 1.8), ("opacity", 0.45, 0.0)], 0.45), delay: delay, life: 0.45)
+    }
+
+    /// A short camera shake of one layer.
+    private func shake(_ l: CALayer, strength: CGFloat, delay: Double) {
+        for (key, scale) in [("position.x", 1.0), ("position.y", 0.6)] {
+            let a = CAKeyframeAnimation(keyPath: key)
+            a.isAdditive = true; a.duration = 0.28; a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + delay
+            a.values = [1, -0.8, 0.55, -0.35, 0.18, 0].map { CGFloat($0) * strength * scale * (Bool.random() ? 1 : -1) }
+            l.add(a, forKey: "shake." + key)
+        }
+    }
+
+    /// Coloured slivers that jump around the line, like a broken video signal.
+    private func glitchBars(around p: CGPoint, color: NSColor) {
+        for i in 0..<4 {
+            let b = CALayer()
+            b.bounds = CGRect(x: 0, y: 0, width: CGFloat.random(in: 40...150), height: CGFloat.random(in: 2...5))
+            b.position = CGPoint(x: p.x + CGFloat.random(in: -220...220), y: p.y + CGFloat.random(in: -60...60))
+            b.backgroundColor = [color, .systemCyan, .systemPink][i % 3].cgColor
+            let a = CAKeyframeAnimation(keyPath: "opacity")
+            a.calculationMode = .discrete; a.duration = 0.3; a.values = [0.6, 0, 0.4, 0]
+            burst(b, a, delay: Double(i % 4) * 0.03, life: 0.3)
+        }
+    }
+
+    /// Speed lines that whip past with a swoosh.
+    private func streaks(at p: CGPoint, color: NSColor, toward side: CGFloat, vertical: Bool) {
+        guard let host = layer else { return }
+        let k = max(0.8, min(2.0, bounds.width / 1512))
+        for i in 0..<3 {
+            let t = CAGradientLayer()
+            let len = CGFloat.random(in: 90...200) * k, thick = CGFloat.random(in: 1.5...3) * k
+            t.colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0.55).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
+            t.startPoint = vertical ? CGPoint(x: 0.5, y: 0) : CGPoint(x: 0, y: 0.5)
+            t.endPoint = vertical ? CGPoint(x: 0.5, y: 1) : CGPoint(x: 1, y: 0.5)
+            t.bounds = CGRect(x: 0, y: 0, width: vertical ? thick : len, height: vertical ? len : thick)
+            t.cornerRadius = thick / 2
+            let off = CGFloat(i - 1) * 38 * k + CGFloat.random(in: -16...16) * k
+            let travel = side * (vertical ? bounds.height : bounds.width) * 0.18
+            let from = CGPoint(x: p.x + (vertical ? off * 3 : -travel), y: p.y + (vertical ? -travel : off))
+            let to = CGPoint(x: p.x + (vertical ? off * 3 : travel), y: p.y + (vertical ? travel : off))
+            t.position = to; t.opacity = 0  // model state: gone; only the animation shows it
+            host.addSublayer(t)
+            let move = CABasicAnimation(keyPath: "position")
+            move.fromValue = NSValue(point: from); move.toValue = NSValue(point: to)
+            let flash = CAKeyframeAnimation(keyPath: "opacity")
+            flash.values = [0, 1, 0]
+            let both = CAAnimationGroup()
+            both.animations = [move, flash]; both.duration = Double.random(in: 0.3...0.45); both.beginTime = CACurrentMediaTime() + Double(i) * 0.018
+            both.fillMode = .backwards
+            both.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            t.add(both, forKey: "streak")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { t.removeFromSuperlayer() }
+        }
+    }
+
+    private func fadeOutWave() {
+        guard let old = wave else { return }
+        wave = nil
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(Self.tempo == .hype ? 0.18 : Self.tempo == .chill ? 0.9 : 0.35)
+        CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
+        old.opacity = 0
+        CATransaction.commit()
+    }
+
+    /// Fade out the previous wave and fade a new one in just under this line's block (above it near the bottom edge).
+    private func showWave(under block: CGRect, color: NSColor) {
+        fadeOutWave()
+        let k = max(0.8, min(2.0, bounds.width / 1512))
+        let w = min(max(block.width, 360 * k), bounds.width * 0.5), h = 64 * k
+        let x = min(max(block.midX, w / 2 + 20), bounds.width - w / 2 - 20)
+        let y = block.minY - h - 8 >= 16 ? block.minY - h / 2 - 8 : block.maxY + h / 2 + 8
+        let new = CAShapeLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        new.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        new.position = CGPoint(x: x, y: y)
+        new.fillColor = color.withAlphaComponent(0.85).cgColor
+        new.shadowColor = NSColor.black.cgColor; new.shadowOpacity = 0.4; new.shadowRadius = 4; new.shadowOffset = .zero
+        layer?.insertSublayer(new, at: 0)
+        CATransaction.commit()
+        let f = CABasicAnimation(keyPath: "opacity")
+        f.fromValue = 0; f.toValue = 1; f.duration = Self.tempo == .hype ? 0.25 : Self.tempo == .chill ? 1.1 : 0.5
+        new.add(f, forKey: "in")
+        wave = new
+    }
+
+    /// New spectrum from the player (empty = hide). On a beat the lyric block gives a small kick, harder for fast songs.
+    func levels(_ l: [Float], beat: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard !l.isEmpty else { fadeOutWave(); shown = []; return }
+        if shown.count != l.count { shown = [CGFloat](repeating: 0, count: l.count) }
+        for i in l.indices { shown[i] = max(CGFloat(l[i]), shown[i] * (Self.tempo == .chill ? 0.9 : 0.78)) }
+        let w = wave?.bounds.width ?? 0, h = wave?.bounds.height ?? 0
+        // low notes in the middle, mirrored out to both sides
+        let bars = Array(shown.reversed()) + shown
+        let step = w / CGFloat(bars.count), bw = step * 0.55
+        let path = CGMutablePath()
+        if (shown.max() ?? 0) > 0.02 {  // silence (or no permission) draws nothing
+            for (i, v) in bars.enumerated() {
+                let bh = max(bw, v * h)
+                path.addRoundedRect(in: CGRect(x: CGFloat(i) * step, y: (h - bh) / 2, width: bw, height: bh), cornerWidth: bw / 2, cornerHeight: bw / 2)
+            }
+        }
+        wave?.path = path
+        if beat, Self.tempo != .chill, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            beats += 1
+            if Self.tempo == .hype, beats % 4 == 0, let w = wave { ring(at: w.position, color: Self.palette.first ?? .white, delay: 0) }
+            if Self.thump, let g = current {
+                if Self.tempo == .hype, beats % 2 == 0 { shake(g, strength: 5, delay: 0) }
+                let a = CABasicAnimation(keyPath: "transform.scale")
+                a.isAdditive = true; a.fromValue = Self.tempo == .hype ? 0.045 : 0.02; a.toValue = 0; a.duration = 0.22
+                a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                g.add(a, forKey: "beat")
+            }
+        }
+    }
     required init?(coder: NSCoder) { fatalError() }
 
     private func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ weight: NSFont.Weight) -> NSAttributedString {
@@ -249,27 +441,52 @@ final class LyricStage: NSView {
     func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") {
         guard let host = layer else { return }
         let born = CACurrentMediaTime()  // `delays` were measured just before this call; build time must not delay the fill
+        // fast songs cut between lines with a swoosh: the old line flies off one way while the new one rushes in behind it
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var swoosh = -1
+        if Self.tempo == .hype && !reduceMotion {
+            if bag.isEmpty { bag = Array(0..<8).shuffled() }
+            swoosh = bag.removeLast()
+        }
+        let shout = Self.isShout(cur)
+        if shout && !reduceMotion { swoosh = 5 }  // slam, whatever the tempo
+        if shout && CommandLine.arguments.contains("--debug-lyrics") { FileHandle.standardError.write("shout line\n".data(using: .utf8)!) }
+        let side: CGFloat = Bool.random() ? 1 : -1
         if let old = current {  // previous line leaves with a quick fade and shrink
             current = nil
             CATransaction.begin()
-            CATransaction.setAnimationDuration(0.3)
+            CATransaction.setAnimationDuration(Self.tempo == .hype ? 0.11 : Self.tempo == .chill ? 0.8 : 0.3)
             CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
             old.opacity = 0
-            old.transform = CATransform3DMakeScale(0.94, 0.94, 1)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: swoosh >= 0 ? .easeIn : .default))
+            switch (Self.tempo, swoosh) {
+            case (.hype, 0): old.position.x += side * bounds.width * 0.12; old.transform = CATransform3DMakeScale(1.25, 0.9, 1)  // stretched sideways
+            case (.hype, 1): old.position.y += side * bounds.height * 0.09; old.transform = CATransform3DMakeScale(0.92, 1.25, 1)
+            case (.hype, 2): old.transform = CATransform3DMakeScale(1.3, 1.3, 1)  // comes toward you
+            case (.hype, 3): old.position.x += side * bounds.width * 0.08; old.transform = CATransform3DConcat(CATransform3DMakeScale(0.8, 0.8, 1), CATransform3DMakeRotation(-side * 0.3, 0, 0, 1))
+            case (.hype, 4): old.transform = CATransform3DMakeRotation(-side * 1.1, 0, 1, 0)  // flips away
+            case (_, 5): old.transform = CATransform3DMakeScale(0.6, 0.6, 1)
+            case (.hype, 6): old.position.x += side * 30; old.transform = CATransform3DMakeScale(1.15, 0.1, 1)  // collapses like a bad signal
+            case (.hype, 7): old.position.y -= bounds.height * 0.09; old.transform = CATransform3DMakeRotation(side * 0.15, 0, 0, 1)
+            case (.hype, _): break
+            case (.chill, _): old.position.y += 26  // floats away
+            case (.mid, _): old.transform = CATransform3DMakeScale(0.94, 0.94, 1)
+            }
             CATransaction.commit()
         }
         let toks = lyricTokens(cur)
         let words = toks.map { $0.text }
-        guard !words.isEmpty, bounds.width > 100 else { return }
+        guard !words.isEmpty, bounds.width > 100 else { fadeOutWave(); return }
 
         let k = max(0.8, min(2.0, bounds.width / 1512))
         let n = cur.utf16.reduce(0) { $0 + (isCJKUnit($1) ? 2 : 1) }  // Han and kana glyphs are about twice as wide
-        let size: CGFloat = (n <= 18 ? 84 : n <= 32 ? 68 : n <= 48 ? 56 : 46) * k
+        var size: CGFloat = (n <= 18 ? 84 : n <= 32 ? 68 : n <= 48 ? 56 : 46) * k
+        if shout { size = max(size, min(size * 2.1, bounds.width * 1.1 / CGFloat(max(4, n)))) }  // as big as fits
         var zi = Int.random(in: 0..<Self.zones.count)
         if zi == lastZone { zi = (zi + 1) % Self.zones.count }
         lastZone = zi
-        let z = Self.zones[zi]
-        let maxW = bounds.width * (z.align == .center ? 0.6 : 0.42)
+        let z = shout ? Zone(x: 0.5, y: 0.52, align: .center) : Self.zones[zi]
+        let maxW = bounds.width * (shout ? 0.9 : z.align == .center ? 0.6 : 0.42)
         let accent = Self.palette.randomElement() ?? Self.accents.randomElement()!
         let longest = words.indices.max { words[$0].count < words[$1].count }
         let scale = window?.backingScaleFactor ?? 2
@@ -280,8 +497,15 @@ final class LyricStage: NSView {
         // 1. measure and flow words into rows
         var attrs: [NSAttributedString] = [], ws: [CGFloat] = []
         for (i, w) in words.enumerated() {
-            let a = attr(w, size, (cjkLine || i == longest) ? accent : .white, .heavy)
-            attrs.append(a); ws.append(ceil(a.size().width) + 2)
+            let hook = !shout && !Self.title.isEmpty && Self.bare(w) == Self.title  // the song's title inside a line: bigger, in colour
+            let a = attr(w, hook ? size * 1.3 : size, (cjkLine || i == longest || hook) ? accent : .white, .heavy)
+            if shout {
+                let rim = NSMutableAttributedString(attributedString: a)
+                let all = NSRange(location: 0, length: rim.length)
+                rim.addAttributes([.foregroundColor: NSColor.white, .strokeColor: accent.blended(withFraction: 0.45, of: .black) ?? .black, .strokeWidth: -5.0], range: all)
+                attrs.append(rim)
+            } else { attrs.append(a) }
+            ws.append(ceil(a.size().width) + 2)
         }
         var rows: [[Int]] = [[]], rw: [CGFloat] = [0]
         for i in words.indices {
@@ -293,7 +517,7 @@ final class LyricStage: NSView {
 
         // 2. pick a curve; each word rides it and is rotated to the tangent
         var shape = Shape.allCases.randomElement()!
-        if W < size * 4 { shape = .straight }
+        if W < size * 4 || shout { shape = .straight }
         let amp = size * CGFloat.random(in: 0.35...0.7)
         let slope: CGFloat = shape == .tiltUp ? 0.16 : -0.16
         let pad: CGFloat
@@ -301,7 +525,7 @@ final class LyricStage: NSView {
         case .straight: pad = 0
         case .arcUp, .arcDown: pad = amp * 1.1
         case .wave: pad = amp * 0.7
-        case .tiltUp, .tiltDown: pad = abs(slope) * W / 2 + lineH * 0.3
+        case .tiltUp, .tiltDown: pad = abs(slope) * W / 2 + lineH * 0.55
         }
         func warp(_ cx: CGFloat) -> (dy: CGFloat, angle: CGFloat) {
             let u = cx / max(W, 1)
@@ -328,7 +552,7 @@ final class LyricStage: NSView {
         let m = 40 * k
         g.position = CGPoint(x: min(max(z.x * bounds.width, W / 2 + m), max(W / 2 + m, bounds.width - W / 2 - m)),
                              y: min(max(z.y * bounds.height, H / 2 + m), max(H / 2 + m, bounds.height - H / 2 - m)))
-        g.shadowColor = NSColor.black.cgColor; g.shadowOpacity = 0.55; g.shadowRadius = 10 * k; g.shadowOffset = .zero
+        g.shadowColor = NSColor.black.cgColor; g.shadowOpacity = shout ? 0.9 : 0.55; g.shadowRadius = (shout ? 22 : 10) * k; g.shadowOffset = .zero
         var wordLayers: [CALayer] = []
         var lits: [CATextLayer] = []
         var marks: [CALayer?] = []
@@ -340,6 +564,7 @@ final class LyricStage: NSView {
             marked = Set(first..<first + run)
         } else if let l = longest { marked = [l] }
         let timed = delays.count == words.count + 1
+        let popMode = (Self.tempo == .hype || shout) && timed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let glowPad = size * 0.3
         for (r, row) in rows.enumerated() {
             var x: CGFloat = z.align == .left ? 0 : z.align == .right ? W - rw[r] : (W - rw[r]) / 2
@@ -355,7 +580,7 @@ final class LyricStage: NSView {
                 dim.opacity = 0.38  // not yet sung
                 var mark: CALayer?
                 if timed {
-                    if Self.sweep {  // the bright copy shows only behind a hard-edged rectangle that moves across the word (padded so the glow is not clipped)
+                    if Self.sweep && !popMode {  // the bright copy shows only behind a hard-edged rectangle that moves across the word (padded so the glow is not clipped)
                         let m = CALayer()
                         m.backgroundColor = NSColor.black.cgColor
                         m.frame = CGRect(x: -glowPad, y: -glowPad, width: ws[i] + 2 * glowPad, height: lineH + 2 * glowPad)
@@ -410,6 +635,7 @@ final class LyricStage: NSView {
         host.addSublayer(g)
         current = g
         CATransaction.commit()
+        showWave(under: CGRect(x: g.position.x - W / 2, y: g.position.y - H / 2, width: W, height: H), color: accent)
 
         // 3. entrance. All motion is additive so it stacks on each word's curve rotation and position.
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -423,14 +649,57 @@ final class LyricStage: NSView {
         let th0 = CGFloat.random(in: 0..<2 * CGFloat.pi)
         sungWords = wordLayers; sungLits = lits; sungMasks = lits.map { $0.mask }; sungMarks = marks; sungWidths = ws; sungChars = words.map { $0.count }; sungK = k; sungPad = glowPad
         sungDelays = timed ? delays : []
+        sungHype = popMode
+        sungForce = shout ? 1.9 : 1
         if timed { applySung(delays, at: sungNow, retiming: false) }
+        let tempo = Self.tempo
+        if swoosh >= 0 {
+            func rush(_ key: String, _ from: CGFloat) {
+                let a = CASpringAnimation(keyPath: key)  // overshoots and snaps back: reads as force, not as a glide
+                a.isAdditive = true; a.fromValue = from * 1.4 * Self.punch; a.toValue = 0
+                a.mass = 1; a.stiffness = 320; a.damping = 19; a.duration = a.settlingDuration
+                g.add(a, forKey: "rush." + key)
+            }
+            switch swoosh {
+            case 0: rush("position.x", -side * bounds.width * 0.12); rush("transform.scale.x", 0.25)
+            case 1: rush("position.y", -side * bounds.height * 0.09); rush("transform.scale.y", 0.25)
+            case 2: rush("transform.scale", -0.35)
+            case 3: rush("position.x", -side * bounds.width * 0.08); rush("transform.rotation.z", side * 0.3); rush("transform.scale", -0.2)
+            case 4: rush("transform.rotation.y", side * 1.1); rush("transform.scale", -0.15)
+            case 5:  // slam: comes down from larger, lands with one ring
+                rush("transform.scale", 0.7)
+                ring(at: g.position, color: accent, delay: 0.14)
+                if shout { ring(at: g.position, color: .white, delay: 0.24); streaks(at: g.position, color: accent, toward: side, vertical: false) }
+                if Self.thump { shake(g, strength: 14, delay: 0.14) }
+            case 6:  // glitch: flickers into place (and jumps sideways when shaking is on)
+                let o = CAKeyframeAnimation(keyPath: "opacity")
+                o.calculationMode = .discrete; o.duration = 0.3; o.values = [1, 0.3, 1, 0.6, 1]
+                g.add(o, forKey: "rush.flicker")
+                if Self.thump {
+                    let j = CAKeyframeAnimation(keyPath: "position.x")
+                    j.isAdditive = true; j.calculationMode = .discrete; j.duration = 0.3
+                    j.values = [-30, 20, -12, 6, 0].map { CGFloat($0) * side }
+                    g.add(j, forKey: "rush.glitch")
+                }
+                glitchBars(around: g.position, color: accent)
+            default:  // drop: falls in from a little above
+                rush("position.y", bounds.height * 0.09)
+                if Self.thump {
+                    let q = CAKeyframeAnimation(keyPath: "transform.scale.y")
+                    q.isAdditive = true; q.values = [0.2, 0.14, -0.12, 0.05, 0]; q.duration = 0.45
+                    g.add(q, forKey: "rush.squash")
+                    shake(g, strength: 9, delay: 0.18)
+                }
+            }
+            if swoosh < 4 { streaks(at: g.position, color: accent, toward: side, vertical: swoosh == 1) }
+        }
         for (i, l) in wordLayers.enumerated() {
-            let enterS = Double(i) * 0.055
+            let enterS = Double(i) * (tempo == .hype ? 0.028 : tempo == .chill ? 0.11 : 0.055)
             let t0 = now + enterS
             let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.25; fade.beginTime = t0; fade.fillMode = .backwards
-            l.add(fade, forKey: "fade")
-            if reduce { continue }
+            fade.fromValue = 0; fade.toValue = 1; fade.duration = tempo == .hype ? 0.08 : tempo == .chill ? 0.9 : 0.25; fade.beginTime = t0; fade.fillMode = .backwards
+            if !popMode { l.add(fade, forKey: "fade") }
+            if reduce || popMode { continue }  // popped-in words are animated in applySung, at the moment they are sung
             let dir: CGFloat = Bool.random() ? 1 : -1
             func spring(_ key: String, _ from: CGFloat) -> CASpringAnimation {
                 let a = CASpringAnimation(keyPath: key)
@@ -443,6 +712,38 @@ final class LyricStage: NSView {
                 a.isAdditive = true; a.duration = duration; a.beginTime = t0; a.fillMode = .backwards
                 a.timingFunction = CAMediaTimingFunction(controlPoints: 0.15, 0.85, 0.25, 1)
                 return a
+            }
+            if tempo == .hype {  // hard and short: slam, whip, flip, punch up
+                func snap(_ key: String, _ from: CGFloat) {
+                    let a = spring(key, from)
+                    a.stiffness = 420; a.damping = 21; a.duration = a.settlingDuration
+                    l.add(a, forKey: key)
+                }
+                switch style % 4 {
+                case 0: snap("transform.scale", 0.45)
+                case 1:
+                    let a = CABasicAnimation(keyPath: "position.x")
+                    a.isAdditive = true; a.fromValue = 110 * k * (style > 3 ? 1 : -1); a.toValue = 0; a.duration = 0.2; a.beginTime = t0; a.fillMode = .backwards
+                    a.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.9, 0.2, 1)
+                    l.add(a, forKey: "whip")
+                case 2: snap("transform.rotation.z", 0.25 * dir); snap("transform.scale", -0.3)
+                default: snap("position.y", -50 * k)
+                }
+                continue
+            }
+            if tempo == .chill {  // slow and soft: rise, bloom, sway
+                func ease(_ key: String, _ from: CGFloat) {
+                    let a = CABasicAnimation(keyPath: key)
+                    a.isAdditive = true; a.fromValue = from; a.toValue = 0; a.duration = 1.3; a.beginTime = t0; a.fillMode = .backwards
+                    a.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                    l.add(a, forKey: key)
+                }
+                switch style % 3 {
+                case 0: ease("position.y", -28 * k)
+                case 1: ease("transform.scale", 0.16)
+                default: ease("position.x", 55 * k * (style > 2 ? 1 : -1)); ease("transform.rotation.z", 0.06)
+                }
+                continue
             }
             switch style {
             case 0: l.add(spring("transform.scale", -0.7), forKey: "pop")
@@ -476,20 +777,24 @@ final class LyricStage: NSView {
         }
         if let t = romanLayer {
             let f = CABasicAnimation(keyPath: "opacity")
-            f.fromValue = 0; f.toValue = 1; f.duration = 0.35; f.beginTime = now + 0.3; f.fillMode = .backwards
+            f.fromValue = 0; f.toValue = 1; f.duration = popMode ? 0.08 : 0.35; f.beginTime = now + (popMode ? 0.12 : 1) * 0.3; f.fillMode = .backwards
             t.add(f, forKey: "fade")
         }
         if let t = transLayer {
             let f = CABasicAnimation(keyPath: "opacity")
-            f.fromValue = 0; f.toValue = 1; f.duration = 0.4; f.beginTime = now + 0.4; f.fillMode = .backwards
+            f.fromValue = 0; f.toValue = 1; f.duration = popMode ? 0.08 : 0.4; f.beginTime = now + (popMode ? 0.12 : 1) * 0.4; f.fillMode = .backwards
             t.add(f, forKey: "fade")
         }
         if let t = nextLayer {
             let f = CABasicAnimation(keyPath: "opacity")
-            f.fromValue = 0; f.toValue = 1; f.duration = 0.4; f.beginTime = now + 0.5; f.fillMode = .backwards
+            f.fromValue = 0; f.toValue = 1; f.duration = popMode ? 0.08 : 0.4; f.beginTime = now + (popMode ? 0.12 : 1) * 0.5; f.fillMode = .backwards
             t.add(f, forKey: "fade")
         }
-        if !reduce {  // slow drift for the life of the line
+        if !reduce && tempo == .hype {  // fast songs push in instead of drifting
+            let d = CABasicAnimation(keyPath: "transform.scale")
+            d.isAdditive = true; d.fromValue = 0; d.toValue = 0.08; d.duration = 4; d.fillMode = .forwards; d.isRemovedOnCompletion = false
+            g.add(d, forKey: "push")
+        } else if !reduce {  // slow drift for the life of the line
             let d = CABasicAnimation(keyPath: "position.y")
             d.isAdditive = true; d.fromValue = 0; d.toValue = 14 * k; d.duration = 8; d.fillMode = .forwards; d.isRemovedOnCompletion = false
             g.add(d, forKey: "drift")
@@ -613,6 +918,9 @@ final class Lyrics {
     /// (current line, next line, seconds from now until each word of the current line is sung)
     var onLine: (String, String, [Double], String, String) -> Void = { _, _, _, _, _ in }  // the 4th is the romanization of the current line ("" = none)
     var onPalette: ([NSColor]) -> Void = { _ in }
+    var onPlaying: (Bool) -> Void = { _ in }
+    var onTitle: (String) -> Void = { _ in }
+    var onRate: (Double?) -> Void = { _ in }  // sung syllables per second: a tempo hint when the audio cannot be heard
     var onRetime: ([Double]) -> Void = { _ in }  // the clock moved a little mid-line: new word times for the line on screen
     var romanize = true
     /// Seconds the lyrics run ahead of the player (negative = behind). Bluetooth audio arrives 0.1 to 0.3s after the player's
@@ -642,7 +950,7 @@ final class Lyrics {
     }
     func stop() { DistributedNotificationCenter.default().removeObserver(self); reset() }
 
-    private func reset() { timer?.invalidate(); timer = nil; lines = []; words = []; key = ""; emitted = -2; ja = false; onLine("", "", [], "", ""); onPalette([]); trans = [] }
+    private func reset() { timer?.invalidate(); timer = nil; lines = []; words = []; key = ""; emitted = -2; ja = false; onLine("", "", [], "", ""); onPalette([]); trans = []; onRate(nil); onPlaying(false) }
 
     @objc private func changed(_ n: Notification) {
         let u = n.userInfo ?? [:]
@@ -669,6 +977,8 @@ final class Lyrics {
     private func handle(state: String, name: String?, artist: String?, ms: Double, pos: Double, app: String) {
         guard state == "Playing", let name, let artist else { reset(); return }
         self.app = app
+        onPlaying(true)
+        onTitle(name.replacingOccurrences(of: #"\s*[-(\[].*$"#, with: "", options: .regularExpression))
         let k = "\(artist)|\(name)"
         // same track = resume or seek: ask the player where it really is instead of trusting the event
         base = Date().addingTimeInterval(-(k == key ? (Lyrics.position(of: app) ?? pos) : pos))
@@ -677,7 +987,7 @@ final class Lyrics {
             if lines.isEmpty { loadLyrics(k, name, artist, ms / 1000) }  // an earlier fetch failed or the song just has none: try again
             return
         }
-        key = k; emitted = -2; fastTicks = 3; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([])
+        key = k; emitted = -2; fastTicks = 3; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([]); onRate(nil)
         Lyrics.fetchPalette(app: app) { [weak self] p in if self?.key == k { self?.onPalette(p) } }
         if let c = cache[k] { load(c); resync(); schedule(force: true); translateTrack(); return }
         loadLyrics(k, name, artist, ms / 1000)
@@ -703,6 +1013,12 @@ final class Lyrics {
     private func load(_ t: Track) {
         lines = t.lines; words = t.words; trans = t.trans
         ja = t.lines.contains { $0.s.utf16.contains { (0x3040...0x30FF).contains($0) } }
+        var syl = 0.0, secs = 0.0
+        for (i, l) in t.lines.enumerated().dropLast() where !l.s.isEmpty {
+            syl += lyricTokens(l.s).reduce(0) { $0 + Lyrics.syllables($1.text) }
+            secs += min(6, t.lines[i + 1].t - l.t)
+        }
+        onRate(secs > 10 ? syl / secs : nil)
     }
 
     /// lrclib `get` 404s when its stored length differs from the player's by more than ~2s, so fall back to `search`
@@ -1060,6 +1376,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var asleep = false
     var powerSrc: CFRunLoopSource?
 
+    var tap: AnyObject?, playerPlaying = false, bpm: Double?, rate: Double?, frame = 0
     var needed: [String: Locale.Language] = [:]  // translation languages to download, by identifier
     var prepWindow: NSWindow?
     func flag(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
@@ -1091,9 +1408,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         lyrics.romanize = flag("roman", true)
         lyrics.onPalette = { LyricStage.palette = $0 }
+        lyrics.onTitle = { LyricStage.title = LyricStage.bare($0) }
+        lyrics.onRate = { [weak self] r in self?.rate = r; self?.bpm = nil; self?.updateTempo() }
+        lyrics.onPlaying = { [weak self] p in self?.playerPlaying = p; self?.updateTap() }
         lyrics.translate = flag("translate", true)
         lyrics.offset = d.double(forKey: "lyricOffset")
+        updateTempo()
         LyricStage.sweep = flag("sweep", true)
+        LyricStage.thump = flag("thump", false)
         lyrics.onRetime = { [weak self] d in self?.windows.forEach { $0.retime(d) } }
         lyrics.onNeedLanguage = { [weak self] l in self?.needed[l.minimalIdentifier] = l }
         lyrics.onLine = { [weak self] c, nx, d, r, tr in
@@ -1116,6 +1438,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     print(code, st, note); fflush(stdout)
                 }
             }
+        }
+        if CommandLine.arguments.contains("--test-tempo") {  // click tracks at known tempos through the analyser
+            for want in [80.0, 100.0, 128.0, 150.0] {
+                let a = Analyzer(rate: 48000)
+                let every = Int(48000 * 60 / want)
+                var noise = SystemRandomNumberGenerator()
+                let samples = (0..<48000 * 14).map { i -> Float in i % every < 1200 ? Float.random(in: -0.8...0.8, using: &noise) : 0 }
+                for c in stride(from: 0, to: samples.count, by: 512) { a.feed(Array(samples[c..<min(c + 512, samples.count)])) { _, _ in } }
+                print(String(format: "clicks at %.0f BPM, measured %.1f", want, a.bpm ?? 0))
+            }
+            fflush(stdout); exit(0)
         }
         if CommandLine.arguments.contains("--test-lock") {  // show the lock overlay now, to check the SkyLight path without locking
             lockOverlay.setLyric("lock screen overlay test", "second line")
@@ -1146,6 +1479,52 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ok = !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
         windows.forEach { $0.setPlaying(ok) }  // no occlusion gating: Space switches flip it and caused random pauses
+        updateTap()
+    }
+
+    /// Listen to the player only while it plays, the wallpaper is visible and the wave is switched on.
+    func updateTap() {
+        guard #available(macOS 14.2, *) else { return }
+        let want = playerPlaying && flag("wave", true) && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && !(flag("pauseOnBattery", false) && onBattery())
+        if !want {
+            (tap as? AudioTap)?.stop()
+            windows.forEach { $0.stage.levels([], beat: false) }
+            return
+        }
+        let t = (tap as? AudioTap) ?? AudioTap()
+        tap = t
+        guard !t.running else { return }
+        t.onFrame = { [weak self] levels, beat, bpm in
+            guard let self else { return }
+            if let bpm, abs(bpm - (self.bpm ?? 0)) > 1 { self.bpm = bpm; self.updateTempo() }
+            self.frame += 1
+            guard beat || self.frame % 2 == 0 else { return }  // about 23 redraws a second is plenty, and half the work
+            self.windows.forEach { $0.stage.levels(levels, beat: beat) }
+        }
+        let ok = t.start()
+        if CommandLine.arguments.contains("--debug-lyrics") { FileHandle.standardError.write("audio tap started: \(ok)\n".data(using: .utf8)!) }
+    }
+
+    /// Animation style: the menu's choice, else the measured tempo, else how densely the lyrics are sung.
+    func updateTempo() {
+        // densely sung but "slow" audio is usually a fast song heard at half time
+        let beat = bpm.map { $0 < 100 && (rate ?? 0) >= 2.7 ? $0 * 2 : $0 }
+        let new: LyricStage.Tempo
+        switch d.string(forKey: "style") {
+        case "chill": new = .chill
+        case "mid": new = .mid
+        case "hype": new = .hype
+        default:
+            if let b = beat { new = b >= 115 ? .hype : b <= 95 ? .chill : .mid }
+            else if let r = rate { new = r >= 3.2 ? .hype : r <= 1.9 ? .chill : .mid }
+            else { new = .mid }
+        }
+        if new != LyricStage.tempo, CommandLine.arguments.contains("--debug-lyrics") {
+            FileHandle.standardError.write("tempo style: \(new) (bpm \(bpm ?? 0), syllables/s \(rate ?? 0))\n".data(using: .utf8)!)
+        }
+        LyricStage.tempo = new
+        LyricStage.punch = CGFloat(min(1.45, max(1, 1 + ((beat ?? 130) - 115) / 90)))
     }
 
     func select(_ it: Item) {
@@ -1196,6 +1575,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle(menu, "Romanize lyrics (pinyin, romaji)", "roman", true)
         toggle(menu, "Translate lyrics to English", "translate", true)
         toggle(menu, "Fill inside words as they are sung", "sweep", true)
+        toggle(menu, "Shake and thump lyrics to the beat", "thump", false)
+        toggle(menu, "Frequency wave (listens to the music player)", "wave", true)
+        let styles = NSMenu()
+        for (title, id) in [("Automatic (by tempo)", "auto"), ("Chill", "chill"), ("Balanced", "mid"), ("Hype", "hype")] {
+            let mi = NSMenuItem(title: title, action: #selector(setStyle(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = id; mi.state = (d.string(forKey: "style") ?? "auto") == id ? .on : .off
+            styles.addItem(mi)
+        }
+        let stylesItem = NSMenuItem(title: "Animation style", action: nil, keyEquivalent: "")
+        stylesItem.submenu = styles
+        menu.addItem(stylesItem)
         let timing = NSMenu()
         for v in [-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.5] {
             let title = v == 0 ? "In sync with the player (default)" : String(format: "%.1f s %@", abs(v), v > 0 ? "earlier" : "later")
@@ -1236,14 +1626,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func flip(_ s: NSMenuItem) {
         guard let k = s.representedObject as? String else { return }
-        let def = k != "pauseOnBattery"
+        let def = k != "pauseOnBattery" && k != "thump"  // the two toggles that start off
         d.set(!flag(k, def), forKey: k)
         if k == "lyrics" { if flag(k, def) { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() } }
         if k == "roman" { lyrics.romanize = flag(k, def); lyrics.redraw() }
+        if k == "thump" { LyricStage.thump = flag(k, def) }
         if k == "sweep" { LyricStage.sweep = flag(k, def); lyrics.redraw() }
         if k == "translate" { lyrics.translate = flag(k, def); lyrics.translateTrack(); lyrics.redraw() }
         if k == "lockStill", flag(k, def), let c = current { setLockStill(c) }
         refresh()
+    }
+    @objc func setStyle(_ s: NSMenuItem) {
+        d.set(s.representedObject as? String, forKey: "style")
+        updateTempo()
+        lyrics.redraw()
     }
     @objc func setOffset(_ s: NSMenuItem) {
         guard let v = (s.representedObject as? NSNumber)?.doubleValue else { return }

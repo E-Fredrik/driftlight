@@ -18,6 +18,7 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Reads the current track and position from Spotify or Music to sync lyrics.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Draws a frequency wave and measures the tempo of the music playing in Spotify or Music. Nothing is recorded or sent.</string>
 </dict></plist>
 EOF
 codesign --force --sign - "$app"

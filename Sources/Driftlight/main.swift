@@ -4,6 +4,9 @@ import WebKit
 import IOKit.ps
 import ServiceManagement
 import ImageIO
+import NaturalLanguage
+import Translation
+import SwiftUI
 
 // MARK: - Library (Wallpaper Engine compatible project.json folders)
 
@@ -119,7 +122,7 @@ final class WallpaperWindow: NSWindow {
         }
     }
 
-    func setLyric(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "") { stage.show(cur, next, delays, roman) }
+    func setLyric(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") { stage.show(cur, next, delays, roman, trans) }
 }
 
 // MARK: - Animated lyrics
@@ -152,7 +155,7 @@ final class LyricStage: NSView {
         return NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: color])
     }
 
-    func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "") {
+    func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") {
         guard let host = layer else { return }
         if let old = current {  // previous line leaves with a quick fade and shrink
             current = nil
@@ -194,7 +197,7 @@ final class LyricStage: NSView {
             rw[rw.count - 1] += (rows[rows.count - 1].isEmpty ? 0 : gapBefore(i)) + ws[i]
             rows[rows.count - 1].append(i)
         }
-        let W = max(rw.max() ?? 0, next.isEmpty && roman.isEmpty ? 0 : maxW * 0.8)  // group is as wide as its widest part, so edge clamping is right
+        let W = max(rw.max() ?? 0, next.isEmpty && roman.isEmpty && trans.isEmpty ? 0 : maxW * 0.8)  // group is as wide as its widest part, so edge clamping is right
 
         // 2. pick a curve; each word rides it and is rotated to the tangent
         var shape = Shape.allCases.randomElement()!
@@ -223,7 +226,8 @@ final class LyricStage: NSView {
 
         let nextH: CGFloat = next.isEmpty ? 0 : ceil(size * 0.42 * 1.3) * 2 + size * 0.15
         let romH: CGFloat = roman.isEmpty ? 0 : ceil(size * 0.4 * 1.3) * 2 + size * 0.1
-        let H = lineH * CGFloat(rows.count) + nextH + romH + 2 * pad
+        let transH: CGFloat = trans.isEmpty ? 0 : ceil(size * 0.46 * 1.3) * 2 + size * 0.1
+        let H = lineH * CGFloat(rows.count) + nextH + transH + romH + 2 * pad
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -235,8 +239,17 @@ final class LyricStage: NSView {
         g.shadowColor = NSColor.black.cgColor; g.shadowOpacity = 0.55; g.shadowRadius = 10 * k; g.shadowOffset = .zero
         var wordLayers: [CALayer] = []
         var lits: [CATextLayer] = []
+        var marks: [CALayer?] = []
+        // the highlighter marks only a few key words: the longest word, or a short run of characters in a Han/kana line
+        var marked = Set<Int>()
+        if cjkLine {
+            let run = min(words.count, max(2, min(4, words.count / 3)))
+            let first = Int.random(in: 0...(words.count - run))
+            marked = Set(first..<first + run)
+        } else if let l = longest { marked = [l] }
         let timed = delays.count == words.count + 1
         let soft = size * 0.35  // width of the soft leading edge of the fill
+        let glowPad = size * 0.3
         for (r, row) in rows.enumerated() {
             var x: CGFloat = z.align == .left ? 0 : z.align == .right ? W - rw[r] : (W - rw[r]) / 2
             let cyBase = H - pad - lineH * (CGFloat(r) + 0.5)
@@ -249,15 +262,28 @@ final class LyricStage: NSView {
                 let dim = CATextLayer(), lit = CATextLayer()
                 for t in [dim, lit] { t.string = attrs[i]; t.contentsScale = scale; t.frame = c.bounds; c.addSublayer(t) }
                 dim.opacity = 0.38  // not yet sung
-                if timed {  // bright copy is revealed left to right by a soft-edged mask
+                var mark: CALayer?
+                if timed {
+                    // bright copy is revealed left to right by a soft-edged mask; the mask is padded so the glow is not clipped
                     let m = CAGradientLayer()
-                    m.frame = CGRect(x: 0, y: 0, width: ws[i] + soft, height: lineH)
+                    m.frame = CGRect(x: -glowPad, y: -glowPad, width: ws[i] + soft + 2 * glowPad, height: lineH + 2 * glowPad)
                     m.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-                    m.locations = [0, NSNumber(value: Double(ws[i] / (ws[i] + soft))), 1]
+                    m.locations = [0, NSNumber(value: Double((ws[i] + glowPad) / m.bounds.width)), 1]
                     m.startPoint = CGPoint(x: 0, y: 0.5); m.endPoint = CGPoint(x: 1, y: 0.5)
                     lit.mask = m
+                    lit.shadowColor = accent.cgColor; lit.shadowOpacity = 0.9; lit.shadowRadius = glowPad * 0.55; lit.shadowOffset = .zero
+                    if marked.contains(i) {  // highlighter stroke under the word, grown left to right as it is sung
+                        let hl = CALayer()
+                        hl.anchorPoint = CGPoint(x: 0, y: 0.5)
+                        hl.bounds = CGRect(x: 0, y: 0, width: ws[i] + 8 * k, height: lineH * 0.6)
+                        hl.position = CGPoint(x: -4 * k, y: lineH * 0.47)
+                        hl.cornerRadius = hl.bounds.height * 0.32
+                        hl.backgroundColor = accent.withAlphaComponent(0.3).cgColor
+                        c.insertSublayer(hl, at: 0)
+                        mark = hl
+                    }
                 }
-                g.addSublayer(c); wordLayers.append(c); lits.append(lit)
+                g.addSublayer(c); wordLayers.append(c); lits.append(lit); marks.append(mark)
                 x += ws[i] + (i + 1 < words.count ? gapBefore(i + 1) : 0)
             }
         }
@@ -268,8 +294,18 @@ final class LyricStage: NSView {
             t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
             t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
             t.bounds = CGRect(x: 0, y: 0, width: W, height: romH - size * 0.1)
-            t.position = CGPoint(x: 0, y: nextH)
+            t.position = CGPoint(x: 0, y: nextH + transH)
             g.addSublayer(t); romanLayer = t
+        }
+        var transLayer: CATextLayer?
+        if !trans.isEmpty {  // English meaning of the line
+            let t = CATextLayer()
+            t.string = attr(trans, size * 0.46, NSColor.white.withAlphaComponent(0.92), .medium)
+            t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
+            t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
+            t.bounds = CGRect(x: 0, y: 0, width: W, height: transH - size * 0.1)
+            t.position = CGPoint(x: 0, y: nextH)
+            g.addSublayer(t); transLayer = t
         }
         var nextLayer: CATextLayer?
         if !next.isEmpty {
@@ -309,6 +345,12 @@ final class LyricStage: NSView {
                     a.duration = e0 - s0; a.beginTime = now + s0; a.fillMode = .backwards
                     a.timingFunction = CAMediaTimingFunction(name: .linear)
                     m.add(a, forKey: "wipe")
+                }
+                if let hl = marks[i] {
+                    let a = CABasicAnimation(keyPath: "transform.scale.x")
+                    a.fromValue = 0; a.toValue = 1; a.duration = e0 - s0; a.beginTime = now + s0; a.fillMode = .backwards
+                    a.timingFunction = CAMediaTimingFunction(name: .linear)
+                    hl.add(a, forKey: "mark")
                 }
                 if !reduce && s0 > enterE {  // small pop as the word starts being sung
                     func pulse(_ key: String, _ from: CGFloat) {
@@ -371,9 +413,14 @@ final class LyricStage: NSView {
             f.fromValue = 0; f.toValue = 1; f.duration = 0.35; f.beginTime = now + 0.3; f.fillMode = .backwards
             t.add(f, forKey: "fade")
         }
+        if let t = transLayer {
+            let f = CABasicAnimation(keyPath: "opacity")
+            f.fromValue = 0; f.toValue = 1; f.duration = 0.4; f.beginTime = now + 0.4; f.fillMode = .backwards
+            t.add(f, forKey: "fade")
+        }
         if let t = nextLayer {
             let f = CABasicAnimation(keyPath: "opacity")
-            f.fromValue = 0; f.toValue = 1; f.duration = 0.4; f.beginTime = now + 0.45; f.fillMode = .backwards
+            f.fromValue = 0; f.toValue = 1; f.duration = 0.4; f.beginTime = now + 0.5; f.fillMode = .backwards
             t.add(f, forKey: "fade")
         }
         if !reduce {  // slow drift for the life of the line
@@ -386,6 +433,14 @@ final class LyricStage: NSView {
 
 /// Han and kana have no spaces between words.
 func isCJKUnit(_ c: unichar) -> Bool { (0x3040...0x30FF).contains(c) || (0x3400...0x9FFF).contains(c) || (0xF900...0xFAFF).contains(c) }
+
+/// Any Hangul, Thai, Cyrillic, Greek, Hebrew, Arabic, Devanagari, Han or kana.
+func hasNonLatinScript(_ s: String) -> Bool {
+    s.utf16.contains { c in
+        isCJKUnit(c) || (0x0370...0x06FF).contains(c) || (0x0900...0x097F).contains(c)
+            || (0x0E00...0x0E7F).contains(c) || (0x1100...0x11FF).contains(c) || (0x3130...0x318F).contains(c) || (0xAC00...0xD7AF).contains(c)
+    }
+}
 
 /// Words of a lyric line: runs split at spaces, with every Han or kana character on its own.
 /// `space` = a space came before it; `at` = its UTF-16 offset in the line.
@@ -490,11 +545,14 @@ final class LockOverlay {
 final class Lyrics {
     typealias Line = (t: Double, s: String)
     /// (current line, next line, seconds from now until each word of the current line is sung)
-    var onLine: (String, String, [Double], String) -> Void = { _, _, _, _ in }  // the 4th is the romanization of the current line ("" = none)
+    var onLine: (String, String, [Double], String, String) -> Void = { _, _, _, _, _ in }  // the 4th is the romanization of the current line ("" = none)
     var onPalette: ([NSColor]) -> Void = { _ in }
     var romanize = true
+    var translate = true
+    var onNeedLanguage: (Locale.Language) -> Void = { _ in }  // a song's language is supported but not downloaded yet
+    private var trans: [String] = []  // English meaning of each line, [] = none
     private var ja = false  // song has kana: read Han characters as Japanese, not Mandarin
-    struct Track { var lines: [Line]; var words: [[Double]] }  // words[i] = song time (s) each word of line i starts, plus one last entry: when the line's last word ends; [] = no timing
+    struct Track { var lines: [Line]; var words: [[Double]]; var trans: [String] = [] }  // words[i] = song time (s) each word of line i starts, plus one last entry: when the line's last word ends; [] = no timing
     private var lines: [Line] = []
     private var words: [[Double]] = []
     private var cache: [String: Track] = [:]
@@ -511,7 +569,7 @@ final class Lyrics {
     }
     func stop() { DistributedNotificationCenter.default().removeObserver(self); reset() }
 
-    private func reset() { timer?.invalidate(); timer = nil; lines = []; words = []; key = ""; emitted = -2; ja = false; onLine("", "", [], ""); onPalette([]) }
+    private func reset() { timer?.invalidate(); timer = nil; lines = []; words = []; key = ""; emitted = -2; ja = false; onLine("", "", [], "", ""); onPalette([]); trans = [] }
 
     @objc private func changed(_ n: Notification) {
         let u = n.userInfo ?? [:]
@@ -542,20 +600,21 @@ final class Lyrics {
         // same track = resume or seek: ask the player where it really is instead of trusting the event
         base = Date().addingTimeInterval(-(k == key ? (Lyrics.position(of: app) ?? pos) : pos))
         if k == key { schedule(force: true); return }
-        key = k; emitted = -2; timer?.invalidate(); lines = []; words = []; onLine("", "", [], ""); onPalette([])
+        key = k; emitted = -2; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([])
         Lyrics.fetchPalette(app: app) { [weak self] p in if self?.key == k { self?.onPalette(p) } }
-        if let c = cache[k] { load(c); schedule(force: true); return }
+        if let c = cache[k] { load(c); schedule(force: true); translateTrack(); return }
         Lyrics.fetch(name: name, artist: artist, secs: ms / 1000) { [weak self] tr in
             guard let self else { return }
             if self.cache.count > 50 { self.cache.removeAll() }
             self.cache[k] = tr
             guard self.key == k else { return }
             self.load(tr); self.resync(); self.schedule(force: true)
+            self.translateTrack()
         }
     }
 
     private func load(_ t: Track) {
-        lines = t.lines; words = t.words
+        lines = t.lines; words = t.words; trans = t.trans
         ja = t.lines.contains { $0.s.utf16.contains { (0x3040...0x30FF).contains($0) } }
     }
 
@@ -616,8 +675,9 @@ final class Lyrics {
         if force || (i ?? -1) != emitted {
             emitted = i ?? -1
             var delays: [Double] = []
-            var roman = ""
+            var roman = "", meaning = ""
             if let i {
+                if translate, i < trans.count, trans[i].lowercased() != lines[i].s.lowercased() { meaning = trans[i] }
                 if romanize { roman = Lyrics.romanize(lines[i].s, ja: ja) }
                 let ws = lyricTokens(lines[i].s).map { $0.text }
                 if i < words.count, words[i].count == ws.count + 1 {
@@ -635,7 +695,7 @@ final class Lyrics {
                         (i < words.count && words[i].count == ws.count + 1) ? "true" : "false", roman.count).data(using: .utf8)!)
                 }
             }
-            onLine(i.map { lines[$0].s } ?? "", next < lines.count ? lines[next].s : "", delays, roman)
+            onLine(i.map { lines[$0].s } ?? "", next < lines.count ? lines[next].s : "", delays, roman, meaning)
         }
         guard next < lines.count else { return }
         // wake at the next line, but at least every 2.5s so a seek is noticed quickly
@@ -666,6 +726,7 @@ final class Lyrics {
             }
             out = parts.joined(separator: " ")
         } else {
+            guard hasNonLatinScript(s) else { return "" }  // transliteration also rewrites curly quotes, which is not a reading
             out = s.applyingTransform(.toLatin, reverse: false) ?? s
             if out == s { return "" }
         }
@@ -731,6 +792,53 @@ final class Lyrics {
     }
 
     func redraw() { schedule(force: true) }
+
+    /// Translate the whole song to English once, on this Mac (Apple's Translation framework: no network, nothing leaves the
+    /// machine). Needs the song's language installed under System Settings > General > Language & Region > Translation Languages.
+    func translateTrack() {
+        guard translate, trans.isEmpty, !lines.isEmpty, #available(macOS 26.0, *) else { return }
+        let k = key, snapshot = lines
+        Task { @MainActor in
+            let debug = CommandLine.arguments.contains("--debug-lyrics")
+            func log(_ m: String) { if debug { FileHandle.standardError.write((m + "\n").data(using: .utf8)!) } }
+            // language per line (songs often mix, e.g. Korean and English); short ambiguous lines fall back to the song's language
+            let whole = NLLanguageRecognizer()
+            whole.processString(snapshot.map { $0.s }.joined(separator: "\n"))
+            // Latin-script lines are only ever the song's own language (short English lines are often misdetected as something
+            // else), and only when most of the song is Latin script; other scripts are detected per line.
+            let scripted = snapshot.map { hasNonLatinScript($0.s) }
+            let mostlyLatin = scripted.filter { $0 }.count * 10 < snapshot.count * 3
+            var groups: [NLLanguage: [(Int, String)]] = [:]
+            for (i, l) in snapshot.enumerated() {
+                let text = l.s.trimmingCharacters(in: .whitespaces)
+                guard !text.isEmpty else { continue }
+                let lang: NLLanguage?
+                if scripted[i] {
+                    let r = NLLanguageRecognizer()
+                    r.processString(text)
+                    lang = r.dominantLanguage
+                } else { lang = mostlyLatin ? whole.dominantLanguage : nil }
+                if let lang, lang != .english { groups[lang, default: []].append((i, text)) }
+            }
+            var t = [String](repeating: "", count: snapshot.count)
+            let en = Locale.Language(identifier: "en")
+            for (lang, items) in groups {
+                let src = Locale.Language(identifier: lang.rawValue)
+                let status = await LanguageAvailability().status(from: src, to: en)
+                if status == .supported { self.onNeedLanguage(src); log("translation: \(lang.rawValue) needs a download"); continue }
+                guard status == .installed else { log("translation: \(lang.rawValue) unsupported"); continue }
+                let reqs = items.map { TranslationSession.Request(sourceText: $0.1, clientIdentifier: String($0.0)) }
+                let out: [TranslationSession.Response]
+                do { out = try await TranslationSession(installedSource: src, target: en).translations(from: reqs) }
+                catch { log("translation: \(lang.rawValue) (\(status)) failed: \(error)"); continue }
+                for r in out { if let i = r.clientIdentifier.flatMap({ Int($0) }), i < t.count { t[i] = r.targetText } }
+                log("translation: \(out.count) lines from \(lang.rawValue)")
+            }
+            guard t.contains(where: { !$0.isEmpty }) else { return }
+            self.cache[k]?.trans = t
+            if self.key == k { self.trans = t; self.schedule(force: true) }
+        }
+    }
 
     /// Parses lrclib's `lyricsfile` (a small YAML doc: lines[] with text, start_ms and chunks[] of text + start_ms).
     static func parseFile(_ y: String) -> Track? {
@@ -809,6 +917,22 @@ final class Lyrics {
 
 // MARK: - App
 
+/// Hosts the system's language download prompt (only SwiftUI's translationTask can show it).
+@available(macOS 15.0, *)
+struct TranslationPrep: View {
+    let source: Locale.Language
+    let done: () -> Void
+    @State private var config: TranslationSession.Configuration?
+    var body: some View {
+        Text("Downloading the translation language…").padding(28)
+            .translationTask(config) { session in
+                try? await session.prepareTranslation()
+                done()
+            }
+            .onAppear { config = .init(source: source, target: Locale.Language(identifier: "en")) }
+    }
+}
+
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let d = UserDefaults.standard
     var windows: [WallpaperWindow] = []
@@ -823,6 +947,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var asleep = false
     var powerSrc: CFRunLoopSource?
 
+    var needed: [String: Locale.Language] = [:]  // translation languages to download, by identifier
+    var prepWindow: NSWindow?
     func flag(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -852,12 +978,29 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         lyrics.romanize = flag("roman", true)
         lyrics.onPalette = { LyricStage.palette = $0 }
-        lyrics.onLine = { [weak self] c, nx, d, r in
-            self?.windows.forEach { $0.setLyric(c, nx, d, r) }
+        lyrics.translate = flag("translate", true)
+        lyrics.onNeedLanguage = { [weak self] l in self?.needed[l.minimalIdentifier] = l }
+        lyrics.onLine = { [weak self] c, nx, d, r, tr in
+            self?.windows.forEach { $0.setLyric(c, nx, d, r, tr) }
             self?.lockOverlay.setLyric(c, nx)
         }
         if flag("lyrics", true) { lyrics.start(); lyrics.syncNow() }
 
+        if CommandLine.arguments.contains("--test-translate"), #available(macOS 26.0, *) {  // which languages can this app translate right now?
+            Task { @MainActor in
+                let en = Locale.Language(identifier: "en")
+                for code in ["ko", "zh-Hans", "zh-Hant", "ja", "es", "fr", "ru", "th", "ar", "de", "pt", "it"] {
+                    let src = Locale.Language(identifier: code)
+                    let st = await LanguageAvailability().status(from: src, to: en)
+                    var note = ""
+                    if st == .installed {
+                        let r = try? await TranslationSession(installedSource: src, target: en).translations(from: [.init(sourceText: "1")])
+                        note = r == nil ? "session failed" : "session ok"
+                    }
+                    print(code, st, note); fflush(stdout)
+                }
+            }
+        }
         if CommandLine.arguments.contains("--test-lock") {  // show the lock overlay now, to check the SkyLight path without locking
             lockOverlay.setLyric("lock screen overlay test", "second line")
             lockOverlay.show()
@@ -935,6 +1078,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle(menu, "Pause on battery power", "pauseOnBattery", false)
         toggle(menu, "Show lyrics", "lyrics", true)
         toggle(menu, "Romanize lyrics (pinyin, romaji)", "roman", true)
+        toggle(menu, "Translate lyrics to English", "translate", true)
+        for (id, _) in needed.sorted(by: { $0.key < $1.key }) {
+            let name = Locale.current.localizedString(forIdentifier: id) ?? id
+            let mi = NSMenuItem(title: "Download translation language: \(name)…", action: #selector(downloadLanguage(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = id
+            menu.addItem(mi)
+        }
         toggle(menu, "Lyrics on lock screen", "lockLyrics", true)
         toggle(menu, "Lock screen shows still frame", "lockStill", true)
         let login = NSMenuItem(title: "Launch at login", action: #selector(toggleLogin), keyEquivalent: "")
@@ -963,8 +1113,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         d.set(!flag(k, def), forKey: k)
         if k == "lyrics" { if flag(k, def) { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() } }
         if k == "roman" { lyrics.romanize = flag(k, def); lyrics.redraw() }
+        if k == "translate" { lyrics.translate = flag(k, def); lyrics.translateTrack(); lyrics.redraw() }
         if k == "lockStill", flag(k, def), let c = current { setLockStill(c) }
         refresh()
+    }
+    @objc func downloadLanguage(_ s: NSMenuItem) {
+        guard #available(macOS 15.0, *), let id = s.representedObject as? String, let lang = needed[id] else { return }
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 110), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = "Driftlight translation"
+        w.isReleasedWhenClosed = false
+        w.contentView = NSHostingView(rootView: TranslationPrep(source: lang) { [weak self, weak w] in
+            DispatchQueue.main.async { w?.close(); self?.prepWindow = nil; self?.needed[id] = nil; self?.lyrics.translateTrack() }
+        })
+        w.center(); prepWindow = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
     }
     @objc func toggleLogin() {
         let s = SMAppService.mainApp

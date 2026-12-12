@@ -123,6 +123,7 @@ final class WallpaperWindow: NSWindow {
     }
 
     func setLyric(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") { stage.show(cur, next, delays, roman, trans) }
+    func retime(_ delays: [Double]) { stage.retime(delays) }
 }
 
 // MARK: - Animated lyrics
@@ -145,6 +146,77 @@ final class LyricStage: NSView {
     private var current: CALayer?
     private var lastZone = -1
     private var lastStyle = -1
+    // what the sung-word animations need, kept so they can be re-timed when the clock is corrected mid-line
+    private var sungWords: [CALayer] = [], sungMasks: [CALayer?] = [], sungMarks: [CALayer?] = []
+    private var sungWidths: [CGFloat] = [], sungChars: [Int] = [], sungK: CGFloat = 1, sungDelays: [Double] = []
+
+    /// Fill, highlighter and pop for each word, from `delays` (seconds from `at` until each word starts, plus the line's end).
+    /// A fill ends when the next word starts, but no later than a plausible length for the word: a word before a long
+    /// pause must not crawl across the silence.
+    private func applySung(_ delays: [Double], at sungNow: CFTimeInterval, retiming: Bool) {
+        guard delays.count == sungWords.count + 1 else { return }
+        let lead = 0.1  // start early: display and commit latency make a fill that starts on time look late
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for i in sungWords.indices {
+            let l = sungWords[i]
+            sungMasks[i]?.removeAnimation(forKey: "wipe")
+            sungMarks[i]?.removeAnimation(forKey: "mark")
+            l.removeAnimation(forKey: "transform.scale.sung"); l.removeAnimation(forKey: "position.y.sung")
+            let cap = max(0.5, 0.45 + 0.13 * Double(sungChars[i]))
+            let s0 = delays[i] - lead, e0 = min(max(delays[i + 1] - lead, s0 + 0.12), s0 + cap)
+            if e0 > 0, let m = sungMasks[i] {
+                let a = CABasicAnimation(keyPath: "position.x")
+                a.isAdditive = true; a.fromValue = -sungWidths[i]; a.toValue = 0  // the edge enters the word at its start and leaves at its end
+                a.duration = e0 - s0; a.beginTime = sungNow + s0; a.fillMode = .backwards
+                a.timingFunction = CAMediaTimingFunction(name: .linear)
+                m.add(a, forKey: "wipe")
+            }
+            if e0 > 0, let hl = sungMarks[i] {
+                let a = CABasicAnimation(keyPath: "transform.scale.x")
+                a.fromValue = 0; a.toValue = 1; a.duration = e0 - s0; a.beginTime = sungNow + s0; a.fillMode = .backwards
+                a.timingFunction = CAMediaTimingFunction(name: .linear)
+                hl.add(a, forKey: "mark")
+            }
+            if !reduce && s0 > (retiming ? 0.05 : Double(i) * 0.055 + 0.25) {  // small pop as the word starts being sung
+                func pulse(_ key: String, _ from: CGFloat) {
+                    let p = CASpringAnimation(keyPath: key)
+                    p.fromValue = from; p.toValue = 0; p.isAdditive = true
+                    p.mass = 1; p.stiffness = 230; p.damping = 11; p.initialVelocity = 0
+                    p.duration = p.settlingDuration; p.beginTime = sungNow + s0
+                    l.add(p, forKey: key + ".sung")
+                }
+                pulse("transform.scale", 0.2)
+                pulse("position.y", -10 * sungK)
+            }
+        }
+        CATransaction.commit()
+        if CommandLine.arguments.contains("--debug-fill") { probeFill(delays, at: sungNow, lead: lead) }
+    }
+
+    /// The clock was corrected mid-line: re-time the running fills without replaying the entrance.
+    func retime(_ delays: [Double]) {
+        guard let g = current, !sungDelays.isEmpty else { return }
+        sungDelays = delays
+        applySung(delays, at: g.convertTime(CACurrentMediaTime(), from: nil), retiming: true)
+    }
+
+    private func probeFill(_ delays: [Double], at sungNow: CFTimeInterval, lead: Double) {
+        guard let g = current else { return }
+        let wall0 = CACurrentMediaTime() - (g.convertTime(CACurrentMediaTime(), from: nil) - sungNow)
+        for i in sungWords.indices where delays[i] - lead > 0.3 {
+            let cap = max(0.5, 0.45 + 0.13 * Double(sungChars[i]))
+            let s0 = delays[i] - lead, e0 = min(max(delays[i + 1] - lead, s0 + 0.12), s0 + cap)
+            let mid = (s0 + e0) / 2
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, wall0 + mid - CACurrentMediaTime())) { [weak self] in
+                guard let self, let m = self.sungMasks[i], let pr = m.presentation() else { return }
+                let edge = self.sungWidths[i] + (pr.position.x - m.position.x)  // opaque edge in the word's own coordinates
+                let want = min(1, max(0, (CACurrentMediaTime() - wall0 - s0) / (e0 - s0)))  // where the fill should be at this very moment
+                FileHandle.standardError.write(String(format: "fill word %d: should be %.2f, is %.2f\n", i, want, edge / self.sungWidths[i]).data(using: .utf8)!)
+            }
+        }
+    }
 
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }
     required init?(coder: NSCoder) { fatalError() }
@@ -157,6 +229,7 @@ final class LyricStage: NSView {
 
     func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") {
         guard let host = layer else { return }
+        let born = CACurrentMediaTime()  // `delays` were measured just before this call; build time must not delay the fill
         if let old = current {  // previous line leaves with a quick fade and shrink
             current = nil
             CATransaction.begin()
@@ -327,43 +400,19 @@ final class LyricStage: NSView {
         if style == lastStyle { style = (style + 1) % Self.styleCount }
         lastStyle = style
         let now = g.convertTime(CACurrentMediaTime(), from: nil)
+        let sungNow = g.convertTime(born, from: nil)
         let from = CGPoint(x: (Bool.random() ? 1 : -1) * CGFloat.random(in: 280...480) * k,
                            y: (Bool.random() ? 1 : -1) * CGFloat.random(in: 120...300) * k)
         let th0 = CGFloat.random(in: 0..<2 * CGFloat.pi)
+        sungWords = wordLayers; sungMasks = lits.map { $0.mask }; sungMarks = marks; sungWidths = ws; sungChars = words.map { $0.count }; sungK = k
+        sungDelays = timed ? delays : []
+        if timed { applySung(delays, at: sungNow, retiming: false) }
         for (i, l) in wordLayers.enumerated() {
-            let enterS = Double(i) * 0.055, enterE = enterS + 0.25
+            let enterS = Double(i) * 0.055
             let t0 = now + enterS
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.25; fade.beginTime = t0; fade.fillMode = .backwards
             l.add(fade, forKey: "fade")
-            if timed {
-                // progressive fill: the bright mask sweeps across the word from its start to its end time
-                let s0 = delays[i], e0 = min(max(delays[i + 1], s0 + 0.12), s0 + 3)
-                if e0 > 0, let m = lits[i].mask {
-                    let a = CABasicAnimation(keyPath: "position.x")
-                    a.isAdditive = true; a.fromValue = -m.bounds.width; a.toValue = 0
-                    a.duration = e0 - s0; a.beginTime = now + s0; a.fillMode = .backwards
-                    a.timingFunction = CAMediaTimingFunction(name: .linear)
-                    m.add(a, forKey: "wipe")
-                }
-                if let hl = marks[i] {
-                    let a = CABasicAnimation(keyPath: "transform.scale.x")
-                    a.fromValue = 0; a.toValue = 1; a.duration = e0 - s0; a.beginTime = now + s0; a.fillMode = .backwards
-                    a.timingFunction = CAMediaTimingFunction(name: .linear)
-                    hl.add(a, forKey: "mark")
-                }
-                if !reduce && s0 > enterE {  // small pop as the word starts being sung
-                    func pulse(_ key: String, _ from: CGFloat) {
-                        let p = CASpringAnimation(keyPath: key)
-                        p.fromValue = from; p.toValue = 0; p.isAdditive = true
-                        p.mass = 1; p.stiffness = 230; p.damping = 11; p.initialVelocity = 0
-                        p.duration = p.settlingDuration; p.beginTime = now + s0
-                        l.add(p, forKey: key + ".sung")
-                    }
-                    pulse("transform.scale", 0.2)
-                    pulse("position.y", -10 * k)
-                }
-            }
             if reduce { continue }
             let dir: CGFloat = Bool.random() ? 1 : -1
             func spring(_ key: String, _ from: CGFloat) -> CASpringAnimation {
@@ -547,7 +596,12 @@ final class Lyrics {
     /// (current line, next line, seconds from now until each word of the current line is sung)
     var onLine: (String, String, [Double], String, String) -> Void = { _, _, _, _, _ in }  // the 4th is the romanization of the current line ("" = none)
     var onPalette: ([NSColor]) -> Void = { _ in }
+    var onRetime: ([Double]) -> Void = { _ in }  // the clock moved a little mid-line: new word times for the line on screen
     var romanize = true
+    /// Seconds the lyrics run ahead of the player (negative = behind). Bluetooth audio arrives 0.1 to 0.3s after the player's
+    /// position, so the right value depends on the speaker.
+    var offset = 0.0
+    private var clock: Double { Date().timeIntervalSince(base) + offset }
     var translate = true
     var onNeedLanguage: (Locale.Language) -> Void = { _ in }  // a song's language is supported but not downloaded yet
     private var trans: [String] = []  // English meaning of each line, [] = none
@@ -674,18 +728,20 @@ final class Lyrics {
     @discardableResult private func resync() -> Bool {
         guard let pos = Lyrics.position(of: app) else { return false }
         let e = Date().timeIntervalSince(base)
-        guard abs(e - pos) > 0.7 else { return false }
-        base = Date().addingTimeInterval(-pos)
         if CommandLine.arguments.contains("--debug-lyrics") {
-            FileHandle.standardError.write(String(format: "resync: clock was off by %.1fs\n", e - pos).data(using: .utf8)!)
+            FileHandle.standardError.write(String(format: "clock error %+.3fs\n", e - pos).data(using: .utf8)!)
         }
-        return true
+        guard abs(e - pos) > 0.2 else { return false }  // Spotify's position is smooth to a few ms, so a 0.2s error is real
+        base = Date().addingTimeInterval(-pos)
+        if abs(e - pos) > 0.7 { return true }  // a jump replays the line
+        if emitted >= 0, emitted < lines.count { onRetime(wordDelays(emitted, clock)) }  // a small drift re-times it in place
+        return false
     }
 
     private func schedule(force: Bool = false) {
         timer?.invalidate()
         guard !lines.isEmpty else { return }
-        let e = Date().timeIntervalSince(base)
+        let e = clock
         let i = lines.lastIndex { $0.t <= e }
         let next = (i ?? -1) + 1
         if force || (i ?? -1) != emitted {
@@ -696,16 +752,7 @@ final class Lyrics {
                 if translate, i < trans.count, trans[i].lowercased() != lines[i].s.lowercased() { meaning = trans[i] }
                 if romanize { roman = Lyrics.romanize(lines[i].s, ja: ja) }
                 let ws = lyricTokens(lines[i].s).map { $0.text }
-                if i < words.count, words[i].count == ws.count + 1 {
-                    delays = words[i].map { $0 - e }  // real per-word timing (+ end of line)
-                } else {  // estimate: spread words over ~80% of the gap to the next line, by character count
-                    let gapEnd = next < lines.count ? lines[next].t : lines[i].t + 6
-                    let dur = min(max((gapEnd - lines[i].t) * 0.8, 0.6), 7)
-                    let total = Double(max(1, ws.reduce(0) { $0 + $1.count }))
-                    var acc = 0.0
-                    for w in ws { delays.append(lines[i].t + dur * acc / total - e); acc += Double(w.count) }
-                    delays.append(lines[i].t + dur - e)
-                }
+                delays = wordDelays(i, e)
                 if CommandLine.arguments.contains("--debug-lyrics") {
                     FileHandle.standardError.write(String(format: "line %d at %.1fs: %d words, real timing: %@, romanization chars: %d\n", i, e, ws.count,
                         (i < words.count && words[i].count == ws.count + 1) ? "true" : "false", roman.count).data(using: .utf8)!)
@@ -725,6 +772,34 @@ final class Lyrics {
         t.tolerance = 0.05
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    /// Seconds from `e` (song time now) until each word of line `i` is sung, plus the line's end. Real per-word times when
+    /// lrclib has them; otherwise an estimate: the sung part of the line is guessed from its syllable count (about 0.3s each,
+    /// never longer than the gap to the next line) and shared out by syllables.
+    private func wordDelays(_ i: Int, _ e: Double) -> [Double] {
+        let ws = lyricTokens(lines[i].s).map { $0.text }
+        if i < words.count, words[i].count == ws.count + 1 { return words[i].map { $0 - e } }
+        let gapEnd = i + 1 < lines.count ? lines[i + 1].t : lines[i].t + 6
+        let weights = ws.map { Lyrics.syllables($0) }
+        let total = max(1, weights.reduce(0, +))
+        let dur = min(max(0.3 * total + 0.4, 0.6), max(0.6, (gapEnd - lines[i].t) * 0.92))
+        var out: [Double] = [], acc = 0.0
+        for w in weights { out.append(lines[i].t + dur * acc / total - e); acc += w }
+        out.append(lines[i].t + dur - e)
+        return out
+    }
+
+    /// Rough syllable count of a word: Hangul blocks, one per Han/kana character, vowel groups in Latin words.
+    static func syllables(_ w: String) -> Double {
+        var n = 0.0, inVowel = false
+        for c in w.lowercased().utf16 {
+            if (0xAC00...0xD7AF).contains(c) || isCJKUnit(c) { n += 1; continue }
+            let v = Unicode.Scalar(c).map { "aeiouyáàâäéèêëíìîïóòôöúùûüæœ".unicodeScalars.contains($0) } ?? false
+            if v && !inVowel { n += 1 }
+            inVowel = v
+        }
+        return max(1, n)
     }
 
     /// Latin reading of a line in a script without an alphabet: pinyin (tone marks) for Han, romaji for kana and for Han in
@@ -806,8 +881,10 @@ final class Lyrics {
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: bid).isEmpty else { return nil }  // never launch it
         let script = posScripts[app] ?? NSAppleScript(source: "tell application \"\(app)\" to return (player position as text)")
         posScripts[app] = script
+        let t0 = Date()
         guard let txt = script?.executeAndReturnError(nil).stringValue else { return nil }
-        return Double(txt.replacingOccurrences(of: ",", with: "."))
+        // the player answers mid-call, so the position is as of now minus half the call time
+        return Double(txt.replacingOccurrences(of: ",", with: ".")).map { $0 + Date().timeIntervalSince(t0) / 2 }
     }
 
     func redraw() { schedule(force: true) }
@@ -998,6 +1075,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lyrics.romanize = flag("roman", true)
         lyrics.onPalette = { LyricStage.palette = $0 }
         lyrics.translate = flag("translate", true)
+        lyrics.offset = d.double(forKey: "lyricOffset")
+        lyrics.onRetime = { [weak self] d in self?.windows.forEach { $0.retime(d) } }
         lyrics.onNeedLanguage = { [weak self] l in self?.needed[l.minimalIdentifier] = l }
         lyrics.onLine = { [weak self] c, nx, d, r, tr in
             self?.windows.forEach { $0.setLyric(c, nx, d, r, tr) }
@@ -1098,6 +1177,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle(menu, "Show lyrics", "lyrics", true)
         toggle(menu, "Romanize lyrics (pinyin, romaji)", "roman", true)
         toggle(menu, "Translate lyrics to English", "translate", true)
+        let timing = NSMenu()
+        for v in [-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.5] {
+            let title = v == 0 ? "In sync with the player (default)" : String(format: "%.1f s %@", abs(v), v > 0 ? "earlier" : "later")
+            let mi = NSMenuItem(title: title, action: #selector(setOffset(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = NSNumber(value: v); mi.state = abs(lyrics.offset - v) < 0.01 ? .on : .off
+            timing.addItem(mi)
+        }
+        let timingItem = NSMenuItem(title: "Lyric timing", action: nil, keyEquivalent: "")
+        timingItem.submenu = timing
+        menu.addItem(timingItem)
         for (id, _) in needed.sorted(by: { $0.key < $1.key }) {
             let name = Locale.current.localizedString(forIdentifier: id) ?? id
             let mi = NSMenuItem(title: "Download translation language: \(name)…", action: #selector(downloadLanguage(_:)), keyEquivalent: "")
@@ -1135,6 +1224,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if k == "translate" { lyrics.translate = flag(k, def); lyrics.translateTrack(); lyrics.redraw() }
         if k == "lockStill", flag(k, def), let c = current { setLockStill(c) }
         refresh()
+    }
+    @objc func setOffset(_ s: NSMenuItem) {
+        guard let v = (s.representedObject as? NSNumber)?.doubleValue else { return }
+        d.set(v, forKey: "lyricOffset")
+        lyrics.offset = v
+        lyrics.redraw()
     }
     @objc func downloadLanguage(_ s: NSMenuItem) {
         guard #available(macOS 15.0, *), let id = s.representedObject as? String, let lang = needed[id] else { return }

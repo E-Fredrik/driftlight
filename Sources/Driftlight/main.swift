@@ -558,6 +558,8 @@ final class Lyrics {
     private var cache: [String: Track] = [:]
     private var base = Date(), key = ""
     private var app = "Spotify"
+    private var fastTicks = 0  // after a track change, re-check the player's position soon, in case the event carried a stale one
+    private var fetching = Set<String>()
     private var emitted = -2  // index of the line last shown, so ticks do not replay its animation
     private var timer: Timer?
     private static let names = ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"]
@@ -599,14 +601,28 @@ final class Lyrics {
         let k = "\(artist)|\(name)"
         // same track = resume or seek: ask the player where it really is instead of trusting the event
         base = Date().addingTimeInterval(-(k == key ? (Lyrics.position(of: app) ?? pos) : pos))
-        if k == key { schedule(force: true); return }
-        key = k; emitted = -2; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([])
+        if k == key {
+            schedule(force: true)
+            if lines.isEmpty { loadLyrics(k, name, artist, ms / 1000) }  // an earlier fetch failed or the song just has none: try again
+            return
+        }
+        key = k; emitted = -2; fastTicks = 3; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([])
         Lyrics.fetchPalette(app: app) { [weak self] p in if self?.key == k { self?.onPalette(p) } }
-        if let c = cache[k] { load(c); schedule(force: true); translateTrack(); return }
-        Lyrics.fetch(name: name, artist: artist, secs: ms / 1000) { [weak self] tr in
+        if let c = cache[k] { load(c); resync(); schedule(force: true); translateTrack(); return }
+        loadLyrics(k, name, artist, ms / 1000)
+    }
+
+    /// Fetch lyrics for `k`. Empty results are never cached: a network error or rate limit while skipping through songs
+    /// would otherwise leave that song without lyrics until the cache fills up.
+    private func loadLyrics(_ k: String, _ name: String, _ artist: String, _ secs: Double) {
+        guard fetching.insert(k).inserted else { return }
+        Lyrics.fetch(name: name, artist: artist, secs: secs) { [weak self] tr in
             guard let self else { return }
-            if self.cache.count > 50 { self.cache.removeAll() }
-            self.cache[k] = tr
+            self.fetching.remove(k)
+            if !tr.lines.isEmpty {
+                if self.cache.count > 50 { self.cache.removeAll() }
+                self.cache[k] = tr
+            }
             guard self.key == k else { return }
             self.load(tr); self.resync(); self.schedule(force: true)
             self.translateTrack()
@@ -697,10 +713,13 @@ final class Lyrics {
             }
             onLine(i.map { lines[$0].s } ?? "", next < lines.count ? lines[next].s : "", delays, roman, meaning)
         }
-        guard next < lines.count else { return }
-        // wake at the next line, but at least every 2.5s so a seek is noticed quickly
-        let t = Timer(timeInterval: min(max(0.05, lines[next].t - e), 2.5), repeats: false) { [weak self] _ in
+        // wake at the next line, but at least every 2.5s (0.7s right after a track change) so a seek or a stale position is
+        // noticed quickly. Keep ticking after the last line too: a clock that ran past the end must still be able to recover.
+        let cap = fastTicks > 0 ? 0.7 : 2.5
+        let wait = next < lines.count ? lines[next].t - e : cap
+        let t = Timer(timeInterval: min(max(0.05, wait), cap), repeats: false) { [weak self] _ in
             guard let self else { return }
+            self.fastTicks = max(0, self.fastTicks - 1)
             self.schedule(force: self.resync())
         }
         t.tolerance = 0.05

@@ -143,15 +143,15 @@ final class LyricStage: NSView {
     private static let styleCount = 7
     /// Colours taken from the album art of the playing song (empty = random accents).
     static var palette: [NSColor] = []
-    /// Fill inside each word as it is sung. Off by default: a word then lights up whole when it starts, which cannot run ahead
-    /// of or behind a word that is held, rushed or stretched.
-    static var sweep = false
+    /// Fill inside each word as it is sung, with a hard edge (no lit region ahead of it). When off a word lights up whole
+    /// when it starts, which cannot run ahead of a held or stretched word.
+    static var sweep = true
     private var current: CALayer?
     private var lastZone = -1
     private var lastStyle = -1
     // what the sung-word animations need, kept so they can be re-timed when the clock is corrected mid-line
     private var sungLits: [CALayer] = [], sungWords: [CALayer] = [], sungMasks: [CALayer?] = [], sungMarks: [CALayer?] = []
-    private var sungWidths: [CGFloat] = [], sungChars: [Int] = [], sungK: CGFloat = 1, sungDelays: [Double] = []
+    private var sungWidths: [CGFloat] = [], sungChars: [Int] = [], sungK: CGFloat = 1, sungPad: CGFloat = 0, sungDelays: [Double] = []
 
     /// Fill, highlighter and pop for each word, from `delays` (seconds from `at` until each word starts, plus the line's end).
     /// A fill ends when the next word starts, but no later than a plausible length for the word: a word before a long
@@ -185,8 +185,10 @@ final class LyricStage: NSView {
                 }
             } else if e0 > 0, let m = sungMasks[i] {
                 let a = CABasicAnimation(keyPath: "position.x")
-                a.isAdditive = true; a.fromValue = -sungWidths[i]; a.toValue = 0  // the edge enters the word at its start and leaves at its end
-                a.duration = e0 - s0; a.beginTime = sungNow + s0; a.fillMode = .backwards
+                // the hard edge is at the word's left side at its start time and at its right side at its end time; the mask is padded
+                // on the right for the glow, so it travels that much further in proportionally longer
+                a.isAdditive = true; a.fromValue = -(sungWidths[i] + sungPad); a.toValue = 0
+                a.duration = (e0 - s0) * Double((sungWidths[i] + sungPad) / sungWidths[i]); a.beginTime = sungNow + s0; a.fillMode = .backwards
                 a.timingFunction = CAMediaTimingFunction(name: .linear)
                 m.add(a, forKey: "wipe")
             }
@@ -228,7 +230,7 @@ final class LyricStage: NSView {
             let mid = (s0 + e0) / 2
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, wall0 + mid - CACurrentMediaTime())) { [weak self] in
                 guard let self, let m = self.sungMasks[i], let pr = m.presentation() else { return }
-                let edge = self.sungWidths[i] + (pr.position.x - m.position.x)  // opaque edge in the word's own coordinates
+                let edge = self.sungWidths[i] + self.sungPad + (pr.position.x - m.position.x)  // opaque edge in the word's own coordinates
                 let want = min(1, max(0, (CACurrentMediaTime() - wall0 - s0) / (e0 - s0)))  // where the fill should be at this very moment
                 FileHandle.standardError.write(String(format: "fill word %d: should be %.2f, is %.2f\n", i, want, edge / self.sungWidths[i]).data(using: .utf8)!)
             }
@@ -338,7 +340,6 @@ final class LyricStage: NSView {
             marked = Set(first..<first + run)
         } else if let l = longest { marked = [l] }
         let timed = delays.count == words.count + 1
-        let soft = size * 0.35  // width of the soft leading edge of the fill
         let glowPad = size * 0.3
         for (r, row) in rows.enumerated() {
             var x: CGFloat = z.align == .left ? 0 : z.align == .right ? W - rw[r] : (W - rw[r]) / 2
@@ -354,12 +355,10 @@ final class LyricStage: NSView {
                 dim.opacity = 0.38  // not yet sung
                 var mark: CALayer?
                 if timed {
-                    if Self.sweep {  // optional: the bright copy is revealed left to right by a soft-edged mask (padded so the glow is not clipped)
-                        let m = CAGradientLayer()
-                        m.frame = CGRect(x: -glowPad, y: -glowPad, width: ws[i] + soft + 2 * glowPad, height: lineH + 2 * glowPad)
-                        m.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-                        m.locations = [0, NSNumber(value: Double((ws[i] + glowPad) / m.bounds.width)), 1]
-                        m.startPoint = CGPoint(x: 0, y: 0.5); m.endPoint = CGPoint(x: 1, y: 0.5)
+                    if Self.sweep {  // the bright copy shows only behind a hard-edged rectangle that moves across the word (padded so the glow is not clipped)
+                        let m = CALayer()
+                        m.backgroundColor = NSColor.black.cgColor
+                        m.frame = CGRect(x: -glowPad, y: -glowPad, width: ws[i] + 2 * glowPad, height: lineH + 2 * glowPad)
                         lit.mask = m
                     }
                     lit.shadowColor = accent.cgColor; lit.shadowOpacity = 0.9; lit.shadowRadius = glowPad * 0.55; lit.shadowOffset = .zero
@@ -422,7 +421,7 @@ final class LyricStage: NSView {
         let from = CGPoint(x: (Bool.random() ? 1 : -1) * CGFloat.random(in: 280...480) * k,
                            y: (Bool.random() ? 1 : -1) * CGFloat.random(in: 120...300) * k)
         let th0 = CGFloat.random(in: 0..<2 * CGFloat.pi)
-        sungWords = wordLayers; sungLits = lits; sungMasks = lits.map { $0.mask }; sungMarks = marks; sungWidths = ws; sungChars = words.map { $0.count }; sungK = k
+        sungWords = wordLayers; sungLits = lits; sungMasks = lits.map { $0.mask }; sungMarks = marks; sungWidths = ws; sungChars = words.map { $0.count }; sungK = k; sungPad = glowPad
         sungDelays = timed ? delays : []
         if timed { applySung(delays, at: sungNow, retiming: false) }
         for (i, l) in wordLayers.enumerated() {
@@ -1094,7 +1093,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lyrics.onPalette = { LyricStage.palette = $0 }
         lyrics.translate = flag("translate", true)
         lyrics.offset = d.double(forKey: "lyricOffset")
-        LyricStage.sweep = flag("sweep", false)
+        LyricStage.sweep = flag("sweep", true)
         lyrics.onRetime = { [weak self] d in self?.windows.forEach { $0.retime(d) } }
         lyrics.onNeedLanguage = { [weak self] l in self?.needed[l.minimalIdentifier] = l }
         lyrics.onLine = { [weak self] c, nx, d, r, tr in
@@ -1196,7 +1195,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle(menu, "Show lyrics", "lyrics", true)
         toggle(menu, "Romanize lyrics (pinyin, romaji)", "roman", true)
         toggle(menu, "Translate lyrics to English", "translate", true)
-        toggle(menu, "Fill inside words as they are sung", "sweep", false)
+        toggle(menu, "Fill inside words as they are sung", "sweep", true)
         let timing = NSMenu()
         for v in [-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.5] {
             let title = v == 0 ? "In sync with the player (default)" : String(format: "%.1f s %@", abs(v), v > 0 ? "earlier" : "later")
@@ -1237,7 +1236,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func flip(_ s: NSMenuItem) {
         guard let k = s.representedObject as? String else { return }
-        let def = k != "pauseOnBattery" && k != "sweep"  // the defaults of the two toggles that start off
+        let def = k != "pauseOnBattery"
         d.set(!flag(k, def), forKey: k)
         if k == "lyrics" { if flag(k, def) { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() } }
         if k == "roman" { lyrics.romanize = flag(k, def); lyrics.redraw() }

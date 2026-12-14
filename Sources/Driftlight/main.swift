@@ -74,8 +74,11 @@ final class WallpaperWindow: NSWindow {
     var web: WKWebView?
     var item: Item?
     var playing = false
+    var covered = false  // an app window fills this screen (only tracked when that setting is on)
+    let home: NSScreen
 
     init(screen: NSScreen) {
+        home = screen
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
@@ -438,6 +441,13 @@ final class LyricStage: NSView {
         return NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: color])
     }
 
+    /// Space the menu bar and the Dock take on this screen.
+    private var safeInsets: NSEdgeInsets {
+        guard let s = window?.screen else { return NSEdgeInsets() }
+        let v = s.visibleFrame, f = s.frame
+        return NSEdgeInsets(top: f.maxY - v.maxY, left: v.minX - f.minX, bottom: v.minY - f.minY, right: f.maxX - v.maxX)
+    }
+
     func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") {
         guard let host = layer else { return }
         let born = CACurrentMediaTime()  // `delays` were measured just before this call; build time must not delay the fill
@@ -540,18 +550,28 @@ final class LyricStage: NSView {
             }
         }
 
-        let nextH: CGFloat = next.isEmpty ? 0 : ceil(size * 0.42 * 1.3) * 2 + size * 0.15
-        let romH: CGFloat = roman.isEmpty ? 0 : ceil(size * 0.4 * 1.3) * 2 + size * 0.1
-        let transH: CGFloat = trans.isEmpty ? 0 : ceil(size * 0.46 * 1.3) * 2 + size * 0.1
+        // subtitle heights come from the wrapped text, so a long translation or next line is never cut off
+        let romA = roman.isEmpty ? nil : attr(roman, size * 0.4, accent.blended(withFraction: 0.55, of: .white) ?? .white, .semibold)
+        let transA = trans.isEmpty ? nil : attr(trans, size * 0.46, NSColor.white.withAlphaComponent(0.92), .medium)
+        let nextA = next.isEmpty ? nil : attr(next, size * 0.42, NSColor.white.withAlphaComponent(0.6), .semibold)
+        func wrappedHeight(_ a: NSAttributedString?) -> CGFloat {
+            guard let a else { return 0 }
+            let r = a.boundingRect(with: NSSize(width: W, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+            return ceil(r.height) + size * 0.06
+        }
+        let nextH = wrappedHeight(nextA), transH = wrappedHeight(transA), romH = wrappedHeight(romA)
         let H = lineH * CGFloat(rows.count) + nextH + transH + romH + 2 * pad
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let g = CALayer()
         g.bounds = CGRect(x: 0, y: 0, width: W, height: H)
-        let m = 40 * k
-        g.position = CGPoint(x: min(max(z.x * bounds.width, W / 2 + m), max(W / 2 + m, bounds.width - W / 2 - m)),
-                             y: min(max(z.y * bounds.height, H / 2 + m), max(H / 2 + m, bounds.height - H / 2 - m)))
+        // stay clear of the menu bar and the Dock: the wallpaper window covers the whole screen under them
+        let m = 40 * k, ins = safeInsets
+        let xLo = W / 2 + ins.left + m, xHi = bounds.width - W / 2 - ins.right - m
+        let yLo = H / 2 + ins.bottom + m, yHi = bounds.height - H / 2 - ins.top - m
+        g.position = CGPoint(x: min(max(z.x * bounds.width, xLo), max(xLo, xHi)),
+                             y: min(max(z.y * bounds.height, yLo), max(yLo, yHi)))
         g.shadowColor = NSColor.black.cgColor; g.shadowOpacity = shout ? 0.9 : 0.55; g.shadowRadius = (shout ? 22 : 10) * k; g.shadowOffset = .zero
         var wordLayers: [CALayer] = []
         var lits: [CATextLayer] = []
@@ -605,30 +625,30 @@ final class LyricStage: NSView {
         var romanLayer: CATextLayer?
         if !roman.isEmpty {  // pinyin / romaji / romanization of the line, between it and the next line
             let t = CATextLayer()
-            t.string = attr(roman, size * 0.4, accent.blended(withFraction: 0.55, of: .white) ?? .white, .semibold)
+            t.string = romA
             t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
             t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
-            t.bounds = CGRect(x: 0, y: 0, width: W, height: romH - size * 0.1)
+            t.bounds = CGRect(x: 0, y: 0, width: W, height: romH)
             t.position = CGPoint(x: 0, y: nextH + transH)
             g.addSublayer(t); romanLayer = t
         }
         var transLayer: CATextLayer?
         if !trans.isEmpty {  // English meaning of the line
             let t = CATextLayer()
-            t.string = attr(trans, size * 0.46, NSColor.white.withAlphaComponent(0.92), .medium)
+            t.string = transA
             t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
             t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
-            t.bounds = CGRect(x: 0, y: 0, width: W, height: transH - size * 0.1)
+            t.bounds = CGRect(x: 0, y: 0, width: W, height: transH)
             t.position = CGPoint(x: 0, y: nextH)
             g.addSublayer(t); transLayer = t
         }
         var nextLayer: CATextLayer?
         if !next.isEmpty {
             let t = CATextLayer()
-            t.string = attr(next, size * 0.42, NSColor.white.withAlphaComponent(0.6), .semibold)
+            t.string = nextA
             t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
             t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
-            t.bounds = CGRect(x: 0, y: 0, width: W, height: nextH - size * 0.15)
+            t.bounds = CGRect(x: 0, y: 0, width: W, height: nextH)
             t.position = .zero
             g.addSublayer(t); nextLayer = t
         }
@@ -1377,6 +1397,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var powerSrc: CFRunLoopSource?
 
     var tap: AnyObject?, playerPlaying = false, bpm: Double?, rate: Double?, frame = 0
+    var coverTimer: Timer?
     var needed: [String: Locale.Language] = [:]  // translation languages to download, by identifier
     var prepWindow: NSWindow?
     func flag(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
@@ -1398,6 +1419,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let nc = NotificationCenter.default
         nc.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.checkCovered() }
+        }
         nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
         nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.rebuild() }
         powerSrc = IOPSNotificationCreateRunLoopSource({ ctx in
@@ -1419,7 +1443,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lyrics.onRetime = { [weak self] d in self?.windows.forEach { $0.retime(d) } }
         lyrics.onNeedLanguage = { [weak self] l in self?.needed[l.minimalIdentifier] = l }
         lyrics.onLine = { [weak self] c, nx, d, r, tr in
-            self?.windows.forEach { $0.setLyric(c, nx, d, r, tr) }
+            self?.windows.forEach { if !$0.covered { $0.setLyric(c, nx, d, r, tr) } }
             self?.lockOverlay.setLyric(c, nx)
         }
         if flag("lyrics", true) { lyrics.start(); lyrics.syncNow() }
@@ -1459,6 +1483,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let saved = d.string(forKey: "current")
         current = all.first { $0.dir.lastPathComponent == saved } ?? all.first
         rebuild()
+        watchCovered()
         if let c = current, flag("lockStill", true) { setLockStill(c) }  // was only done on menu pick, so a fresh launch never set it
     }
 
@@ -1466,6 +1491,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows.forEach { $0.close() }
         windows = NSScreen.screens.map(WallpaperWindow.init)
         if let c = current { windows.forEach { $0.show(c) } }
+        checkCovered()
         refresh()
     }
 
@@ -1478,14 +1504,54 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func refresh() {
         let ok = !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
-        windows.forEach { $0.setPlaying(ok) }  // no occlusion gating: Space switches flip it and caused random pauses
+        windows.forEach { $0.setPlaying(ok && !$0.covered) }  // no occlusion gating: Space switches flip it and caused random pauses
         updateTap()
+    }
+
+    /// No notification says "a window was maximized" without Accessibility access, so look once a second while the setting is on.
+    func watchCovered() {
+        coverTimer?.invalidate(); coverTimer = nil
+        if flag("pauseCovered", false) {
+            coverTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkCovered() }
+            coverTimer?.tolerance = 0.3
+        }
+        checkCovered()
+    }
+
+    /// Covered = one ordinary window of another app fills the screen's usable area (maximized or full screen).
+    /// Window bounds need no permission; window titles would, so they are not read.
+    func checkCovered() {
+        var apps: [CGRect] = []
+        if flag("pauseCovered", false),
+           let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            apps = list.compactMap { w in
+                guard w[kCGWindowLayer as String] as? Int == 0, (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.1,
+                      w[kCGWindowOwnerPID as String] as? pid_t != getpid(), let b = w[kCGWindowBounds as String] else { return nil }
+                return CGRect(dictionaryRepresentation: b as! CFDictionary)
+            }
+        }
+        let top = NSScreen.screens.first?.frame.maxY ?? 0  // window bounds are measured from the primary screen's top left
+        var changed = false, uncovered = false
+        for w in windows {
+            let f = w.home.frame, v = w.home.visibleFrame, notch = w.home.safeAreaInsets.top
+            let usable = CGRect(x: v.minX, y: top - v.maxY, width: v.width, height: v.height)
+            let belowNotch = CGRect(x: f.minX, y: top - f.maxY + notch, width: f.width, height: f.height - notch)
+            // 12 pt of slack: macOS window tiling leaves a small margin around a "filled" window
+            let now = apps.contains { $0.contains(usable.insetBy(dx: 12, dy: 12)) || $0.contains(belowNotch.insetBy(dx: 12, dy: 12)) }
+            guard now != w.covered else { continue }
+            w.covered = now; changed = true
+            if now { w.setLyric("", ""); w.stage.levels([], beat: false) } else { uncovered = true }
+            if CommandLine.arguments.contains("--debug-covered") { FileHandle.standardError.write("covered: \(now)\n".data(using: .utf8)!) }
+        }
+        guard changed else { return }
+        refresh()
+        if uncovered { lyrics.redraw() }
     }
 
     /// Listen to the player only while it plays, the wallpaper is visible and the wave is switched on.
     func updateTap() {
         guard #available(macOS 14.2, *) else { return }
-        let want = playerPlaying && flag("wave", true) && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let want = playerPlaying && flag("wave", true) && !(!windows.isEmpty && windows.allSatisfy(\.covered)) && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
         if !want {
             (tap as? AudioTap)?.stop()
@@ -1500,7 +1566,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let bpm, abs(bpm - (self.bpm ?? 0)) > 1 { self.bpm = bpm; self.updateTempo() }
             self.frame += 1
             guard beat || self.frame % 2 == 0 else { return }  // about 23 redraws a second is plenty, and half the work
-            self.windows.forEach { $0.stage.levels(levels, beat: beat) }
+            self.windows.forEach { if !$0.covered { $0.stage.levels(levels, beat: beat) } }
         }
         let ok = t.start()
         if CommandLine.arguments.contains("--debug-lyrics") { FileHandle.standardError.write("audio tap started: \(ok)\n".data(using: .utf8)!) }
@@ -1571,6 +1637,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         toggle(menu, "Pause on battery power", "pauseOnBattery", false)
+        toggle(menu, "Pause when a maximized or full screen app covers it", "pauseCovered", false)
         toggle(menu, "Show lyrics", "lyrics", true)
         toggle(menu, "Romanize lyrics (pinyin, romaji)", "roman", true)
         toggle(menu, "Translate lyrics to English", "translate", true)
@@ -1626,7 +1693,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func flip(_ s: NSMenuItem) {
         guard let k = s.representedObject as? String else { return }
-        let def = k != "pauseOnBattery" && k != "thump"  // the two toggles that start off
+        let def = k != "pauseOnBattery" && k != "thump" && k != "pauseCovered"  // the toggles that start off
         d.set(!flag(k, def), forKey: k)
         if k == "lyrics" { if flag(k, def) { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() } }
         if k == "roman" { lyrics.romanize = flag(k, def); lyrics.redraw() }
@@ -1634,6 +1701,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if k == "sweep" { LyricStage.sweep = flag(k, def); lyrics.redraw() }
         if k == "translate" { lyrics.translate = flag(k, def); lyrics.translateTrack(); lyrics.redraw() }
         if k == "lockStill", flag(k, def), let c = current { setLockStill(c) }
+        if k == "pauseCovered" { watchCovered() }
         refresh()
     }
     @objc func setStyle(_ s: NSMenuItem) {

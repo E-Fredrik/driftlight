@@ -129,6 +129,93 @@ final class WallpaperWindow: NSWindow {
     func retime(_ delays: [Double]) { stage.retime(delays) }
 }
 
+/// Every piece of lyric text is drawn by this layer. It is `room` bigger than the text on all sides, so descenders,
+/// accents, outlines and fallback fonts (Thai, Devanagari, emoji) are never cut. Do not use CATextLayer for lyrics: it
+/// cuts anything outside its box. `Driftlight --test-glyphs` (run by build.sh) checks this.
+final class LyricText: CALayer {
+    var text = NSAttributedString()
+    var room: CGFloat = 0
+
+    /// `box` is where the text itself goes, in the parent's coordinates.
+    convenience init(_ text: NSAttributedString, box: CGRect, align: NSTextAlignment = .left, scale: CGFloat) {
+        self.init()
+        let a = NSMutableAttributedString(attributedString: text)
+        let para = NSMutableParagraphStyle()
+        para.alignment = align
+        a.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: a.length))
+        self.text = a
+        var size: CGFloat = 0
+        a.enumerateAttribute(.font, in: NSRange(location: 0, length: a.length)) { f, _, _ in size = max(size, (f as? NSFont)?.pointSize ?? 0) }
+        // marks can reach past the font's line (stacked accents): add however far the real glyph outlines stick out
+        let line = CTLineCreateWithAttributedString(a)
+        var asc: CGFloat = 0, desc: CGFloat = 0
+        _ = CTLineGetTypographicBounds(line, &asc, &desc, nil)
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        room = ceil(size * 0.5 + max(0, ink.maxY - asc, -desc - ink.minY))
+        contentsScale = scale
+        frame = box.insetBy(dx: -room, dy: -room)
+        setNeedsDisplay()
+    }
+    override init() { super.init() }
+    override init(layer: Any) {
+        super.init(layer: layer)
+        if let o = layer as? LyricText { text = o.text; room = o.room }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(in ctx: CGContext) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        text.draw(with: bounds.insetBy(dx: room, dy: room), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+// MARK: - Glyph clipping check (--test-glyphs)
+
+/// Builds real lyric lines and draws every text layer twice: at its own size and on a much larger canvas. Fewer lit
+/// pixels in the first means letters are cut. Also fails on a CATextLayer, too little height for the text, or a sweep
+/// mask smaller than its word. Returns false on any of these.
+func testGlyphs() -> Bool {
+    func ink(_ t: LyricText, spare: CGFloat) -> Int {
+        let c = LyricText(layer: t)
+        c.room = t.room + spare
+        c.bounds = t.bounds.insetBy(dx: -spare, dy: -spare)
+        let w = Int(ceil(c.bounds.width)), h = Int(ceil(c.bounds.height))
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.translateBy(x: -c.bounds.minX, y: -c.bounds.minY)
+        c.draw(in: ctx)
+        let px = ctx.data!.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        return (0..<(w * h)).reduce(0) { $0 + (px[$1 * 4 + 3] > 127 ? 1 : 0) }
+    }
+    func all(_ l: CALayer) -> [CALayer] { [l] + (l.sublayers ?? []).flatMap(all) }
+    let long = "You're so soft, nothin' 'bout you ever hurts me (nothin' 'bout you ever hurts me)"
+    let samples = [("soft", long), ("jumping", "(jumping) ÄÉ gqpyj"), ("", "RUDE!"), ("", "กุ้งปิ้ง ที่นี่"),
+                   ("", "你好 世界 gjy"), ("", "مرحبا بكم"), ("", "नमस्ते दुनिया"), ("love", "love \u{1F496} you"), ("", "Z\u{351}\u{36B}\u{343}a\u{316}\u{317}lgo")]
+    var bad = 0, total = 0
+    func fail(_ why: String, _ width: Double, _ line: String) { bad += 1; print("CUT width \(Int(width)) \(line): \(why)") }
+    for width in [200.0, 800.0, 1512.0, 2560.0, 3840.0] {
+        for (title, line) in samples {
+            LyricStage.title = title
+            let stage = LyricStage(frame: NSRect(x: 0, y: 0, width: width, height: width * 0.62))
+            stage.show(line, line, line.split(separator: " ").indices.map { Double($0) } + [99], line, line)
+            for l in all(stage.layer!) {
+                if l is CATextLayer { fail("CATextLayer used", width, line) }
+                guard let t = l as? LyricText else { continue }
+                if let m = t.mask, !m.frame.contains(t.bounds.insetBy(dx: t.room, dy: 0)) { fail("sweep mask smaller than the text", width, line) }
+                total += 1
+                let inner = t.bounds.insetBy(dx: t.room, dy: t.room)
+                let need = t.text.boundingRect(with: NSSize(width: inner.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+                if inner.height < need - 0.5 { fail("\(t.text.string) needs height \(need), has \(inner.height)", width, line) }
+                let own = ink(t, spare: 0), full = ink(t, spare: 300)
+                if Double(own) < Double(full) * 0.999 { fail("\(t.text.string) lost \(full - own) px", width, line) }
+            }
+        }
+    }
+    print("glyph check: \(total) text layers, \(bad) problems")
+    return total > 0 && bad == 0
+}
+
 // MARK: - Animated lyrics
 // Kinetic typography: every line lands in a different zone of the screen with a random entrance (pop, rise, slide, drop,
 // zoom), words staggered one by one, the longest word in an accent colour. Core Animation only runs when a line changes,
@@ -505,7 +592,7 @@ final class LyricStage: NSView {
         let cjkLine = toks.filter { $0.text.utf16.count == 1 && isCJKUnit($0.text.utf16.first!) }.count * 2 > toks.count
 
         // 1. measure and flow words into rows
-        var attrs: [NSAttributedString] = [], ws: [CGFloat] = []
+        var attrs: [NSAttributedString] = [], ws: [CGFloat] = [], ascents: [CGFloat] = [], descents: [CGFloat] = []
         for (i, w) in words.enumerated() {
             let hook = !shout && !Self.title.isEmpty && Self.bare(w) == Self.title  // the song's title inside a line: bigger, in colour
             let a = attr(w, hook ? size * 1.3 : size, (cjkLine || i == longest || hook) ? accent : .white, .heavy)
@@ -516,6 +603,9 @@ final class LyricStage: NSView {
                 attrs.append(rim)
             } else { attrs.append(a) }
             ws.append(ceil(a.size().width) + 2)
+            var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0  // measured, so bigger and fallback fonts fit
+            _ = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(a), &asc, &desc, &lead)
+            ascents.append(asc); descents.append(max(desc + lead, a.size().height - asc))  // CJK wraps taller than its line
         }
         var rows: [[Int]] = [[]], rw: [CGFloat] = [0]
         for i in words.indices {
@@ -524,6 +614,10 @@ final class LyricStage: NSView {
             rows[rows.count - 1].append(i)
         }
         let W = max(rw.max() ?? 0, next.isEmpty && roman.isEmpty && trans.isEmpty ? 0 : maxW * 0.8)  // group is as wide as its widest part, so edge clamping is right
+
+        // a row is as tall as its tallest word, and its words share one baseline
+        let rowAsc = rows.map { $0.map { ascents[$0] }.max() ?? 0 }, rowDesc = rows.map { $0.map { descents[$0] }.max() ?? 0 }
+        let rowH = rows.indices.map { max(lineH, ceil(rowAsc[$0] + rowDesc[$0])) }
 
         // 2. pick a curve; each word rides it and is rotated to the tangent
         var shape = Shape.allCases.randomElement()!
@@ -560,7 +654,7 @@ final class LyricStage: NSView {
             return ceil(r.height) + size * 0.06
         }
         let nextH = wrappedHeight(nextA), transH = wrappedHeight(transA), romH = wrappedHeight(romA)
-        let H = lineH * CGFloat(rows.count) + nextH + transH + romH + 2 * pad
+        let H = rowH.reduce(0, +) + nextH + transH + romH + 2 * pad
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -574,7 +668,7 @@ final class LyricStage: NSView {
                              y: min(max(z.y * bounds.height, yLo), max(yLo, yHi)))
         g.shadowColor = NSColor.black.cgColor; g.shadowOpacity = shout ? 0.9 : 0.55; g.shadowRadius = (shout ? 22 : 10) * k; g.shadowOffset = .zero
         var wordLayers: [CALayer] = []
-        var lits: [CATextLayer] = []
+        var lits: [LyricText] = []
         var marks: [CALayer?] = []
         // the highlighter marks only a few key words: the longest word, or a short run of characters in a Han/kana line
         var marked = Set<Int>()
@@ -588,30 +682,33 @@ final class LyricStage: NSView {
         let glowPad = size * 0.3
         for (r, row) in rows.enumerated() {
             var x: CGFloat = z.align == .left ? 0 : z.align == .right ? W - rw[r] : (W - rw[r]) / 2
-            let cyBase = H - pad - lineH * (CGFloat(r) + 0.5)
+            let cyBase = H - pad - rowH[..<r].reduce(0, +) - rowH[r] / 2
+            let baseline = (rowH[r] - rowAsc[r] - rowDesc[r]) / 2 + rowDesc[r]
             for i in row {
                 let c = CALayer()
-                c.bounds = CGRect(x: 0, y: 0, width: ws[i], height: lineH)
+                c.bounds = CGRect(x: 0, y: 0, width: ws[i], height: rowH[r])
                 let cx = x + ws[i] / 2, w = warp(cx)
                 c.position = CGPoint(x: cx, y: cyBase + w.dy)
                 if w.angle != 0 { c.transform = CATransform3DMakeRotation(w.angle, 0, 0, 1) }
-                let dim = CATextLayer(), lit = CATextLayer()
-                for t in [dim, lit] { t.string = attrs[i]; t.contentsScale = scale; t.frame = c.bounds; c.addSublayer(t) }
+                let box = CGRect(x: 0, y: baseline - descents[i], width: ws[i], height: ceil(ascents[i] + descents[i]))
+                let dim = LyricText(attrs[i], box: box, scale: scale), lit = LyricText(attrs[i], box: box, scale: scale)
+                c.addSublayer(dim); c.addSublayer(lit)
                 dim.opacity = 0.38  // not yet sung
                 var mark: CALayer?
                 if timed {
                     if Self.sweep && !popMode {  // the bright copy shows only behind a hard-edged rectangle that moves across the word (padded so the glow is not clipped)
                         let m = CALayer()
                         m.backgroundColor = NSColor.black.cgColor
-                        m.frame = CGRect(x: -glowPad, y: -glowPad, width: ws[i] + 2 * glowPad, height: lineH + 2 * glowPad)
+                        // as tall as the whole text layer; its right edge sweeps, so sideways it stays `glowPad` past the word
+                        m.frame = CGRect(x: lit.room - glowPad, y: -glowPad, width: ws[i] + 2 * glowPad, height: lit.bounds.height + 2 * glowPad)
                         lit.mask = m
                     }
                     lit.shadowColor = accent.cgColor; lit.shadowOpacity = 0.9; lit.shadowRadius = glowPad * 0.55; lit.shadowOffset = .zero
                     if marked.contains(i) {  // highlighter stroke under the word, grown left to right as it is sung
                         let hl = CALayer()
                         hl.anchorPoint = CGPoint(x: 0, y: 0.5)
-                        hl.bounds = CGRect(x: 0, y: 0, width: ws[i] + 8 * k, height: lineH * 0.6)
-                        hl.position = CGPoint(x: -4 * k, y: lineH * 0.47)
+                        hl.bounds = CGRect(x: 0, y: 0, width: ws[i] + 8 * k, height: rowH[r] * 0.6)
+                        hl.position = CGPoint(x: -4 * k, y: rowH[r] * 0.47)
                         hl.cornerRadius = hl.bounds.height * 0.32
                         hl.backgroundColor = accent.withAlphaComponent(0.3).cgColor
                         c.insertSublayer(hl, at: 0)
@@ -622,36 +719,15 @@ final class LyricStage: NSView {
                 x += ws[i] + (i + 1 < words.count ? gapBefore(i + 1) : 0)
             }
         }
-        var romanLayer: CATextLayer?
-        if !roman.isEmpty {  // pinyin / romaji / romanization of the line, between it and the next line
-            let t = CATextLayer()
-            t.string = romA
-            t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
-            t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
-            t.bounds = CGRect(x: 0, y: 0, width: W, height: romH)
-            t.position = CGPoint(x: 0, y: nextH + transH)
-            g.addSublayer(t); romanLayer = t
+        func subtitle(_ a: NSAttributedString?, y: CGFloat, height: CGFloat) -> LyricText? {
+            guard let a else { return nil }
+            let t = LyricText(a, box: CGRect(x: 0, y: y, width: W, height: height), align: z.align, scale: scale)
+            g.addSublayer(t)
+            return t
         }
-        var transLayer: CATextLayer?
-        if !trans.isEmpty {  // English meaning of the line
-            let t = CATextLayer()
-            t.string = transA
-            t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
-            t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
-            t.bounds = CGRect(x: 0, y: 0, width: W, height: transH)
-            t.position = CGPoint(x: 0, y: nextH)
-            g.addSublayer(t); transLayer = t
-        }
-        var nextLayer: CATextLayer?
-        if !next.isEmpty {
-            let t = CATextLayer()
-            t.string = nextA
-            t.contentsScale = scale; t.isWrapped = true; t.truncationMode = .end; t.anchorPoint = .zero
-            t.alignmentMode = z.align == .left ? .left : z.align == .right ? .right : .center
-            t.bounds = CGRect(x: 0, y: 0, width: W, height: nextH)
-            t.position = .zero
-            g.addSublayer(t); nextLayer = t
-        }
+        let romanLayer = subtitle(romA, y: nextH + transH, height: romH)  // pinyin / romaji of the line
+        let transLayer = subtitle(transA, y: nextH, height: transH)  // English meaning of the line
+        let nextLayer = subtitle(nextA, y: 0, height: nextH)
         host.addSublayer(g)
         current = g
         CATransaction.commit()
@@ -946,7 +1022,9 @@ final class Lyrics {
     /// Seconds the lyrics run ahead of the player (negative = behind). Bluetooth audio arrives 0.1 to 0.3s after the player's
     /// position, so the right value depends on the speaker.
     var offset = 0.0
-    private var clock: Double { Date().timeIntervalSince(base) + offset }
+    /// Karaoke mode plays the song this many seconds behind the player, so the lyrics wait for it.
+    var lag = 0.0 { didSet { if lag != oldValue { DispatchQueue.main.async { self.redraw() } } } }
+    private var clock: Double { Date().timeIntervalSince(base) + offset - lag }
     var translate = true
     var onNeedLanguage: (Locale.Language) -> Void = { _ in }  // a song's language is supported but not downloaded yet
     private var trans: [String] = []  // English meaning of each line, [] = none
@@ -1551,24 +1629,37 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Listen to the player only while it plays, the wallpaper is visible and the wave is switched on.
     func updateTap() {
         guard #available(macOS 14.2, *) else { return }
-        let want = playerPlaying && flag("wave", true) && !(!windows.isEmpty && windows.allSatisfy(\.covered)) && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        // karaoke is sound, not wallpaper: it keeps going when the screen is covered, locked or saving power
+        let karaoke = flag("karaoke", false) && playerPlaying && !asleep
+        let wave = flag("wave", true) && !(!windows.isEmpty && windows.allSatisfy(\.covered)) && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
-        if !want {
+        if !karaoke && !(playerPlaying && wave) {
             (tap as? AudioTap)?.stop()
+            lyrics.lag = 0
             windows.forEach { $0.stage.levels([], beat: false) }
             return
         }
         let t = (tap as? AudioTap) ?? AudioTap()
         tap = t
-        guard !t.running else { return }
+        if !wave { windows.forEach { $0.stage.levels([], beat: false) } }
+        let strong = flag("karaokeStrong", true)
+        if t.running && t.karaoke == karaoke && (!karaoke || t.strong == strong) { return }
+        t.stop()
+        t.karaoke = karaoke
+        t.strong = strong
+        t.onOutputChange = { [weak self, weak t] in
+            guard let t, t.running, t.karaoke else { return }
+            t.stop(); self?.updateTap()
+        }
         t.onFrame = { [weak self] levels, beat, bpm in
             guard let self else { return }
             if let bpm, abs(bpm - (self.bpm ?? 0)) > 1 { self.bpm = bpm; self.updateTempo() }
             self.frame += 1
-            guard beat || self.frame % 2 == 0 else { return }  // about 23 redraws a second is plenty, and half the work
+            guard self.flag("wave", true), beat || self.frame % 2 == 0 else { return }  // about 23 redraws a second is plenty, and half the work
             self.windows.forEach { if !$0.covered { $0.stage.levels(levels, beat: beat) } }
         }
         let ok = t.start()
+        lyrics.lag = t.delay
         if CommandLine.arguments.contains("--debug-lyrics") { FileHandle.standardError.write("audio tap started: \(ok)\n".data(using: .utf8)!) }
     }
 
@@ -1638,6 +1729,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         toggle(menu, "Pause on battery power", "pauseOnBattery", false)
         toggle(menu, "Pause when a maximized or full screen app covers it", "pauseCovered", false)
+        if #available(macOS 14.2, *) {
+            toggle(menu, "Karaoke mode (reduce vocals)", "karaoke", false)
+            toggle(menu, "Karaoke: remove more vocals (thinner music)", "karaokeStrong", true)
+        }
         toggle(menu, "Show lyrics", "lyrics", true)
         toggle(menu, "Romanize lyrics (pinyin, romaji)", "roman", true)
         toggle(menu, "Translate lyrics to English", "translate", true)
@@ -1693,8 +1788,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func flip(_ s: NSMenuItem) {
         guard let k = s.representedObject as? String else { return }
-        let def = k != "pauseOnBattery" && k != "thump" && k != "pauseCovered"  // the toggles that start off
+        let def = k != "pauseOnBattery" && k != "thump" && k != "pauseCovered" && k != "karaoke"  // the toggles that start off
         d.set(!flag(k, def), forKey: k)
+        // karaoke learns from the lyrics side whether the player is playing, so the two go together
+        if k == "karaoke", flag(k, def), !flag("lyrics", true) { d.set(true, forKey: "lyrics"); lyrics.start(); lyrics.syncNow() }
+        if k == "lyrics", !flag(k, def) { d.set(false, forKey: "karaoke") }
         if k == "lyrics" { if flag(k, def) { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() } }
         if k == "roman" { lyrics.romanize = flag(k, def); lyrics.redraw() }
         if k == "thump" { LyricStage.thump = flag(k, def) }
@@ -1749,6 +1847,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 // MARK: - entry
 
 let args = CommandLine.arguments
+if args.contains("--test-glyphs") { exit(testGlyphs() ? 0 : 1) }
+if args.contains("--test-karaoke") { exit(testKaraoke() ? 0 : 1) }
 if args.count > 2, args[1] == "--import" {
     let r = Library.importWE(from: URL(fileURLWithPath: args[2]))
     print("imported \(r.copied), skipped \(r.skipped)")

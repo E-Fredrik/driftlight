@@ -1,5 +1,6 @@
-// Listens to Spotify / Music only (a Core Audio process tap, macOS 14.2+) to draw the frequency wave and measure the tempo.
-// Samples are analysed in memory and dropped; nothing is recorded or sent. macOS asks for "System Audio Recording" once;
+// Listens to Spotify / Music only (a Core Audio process tap, macOS 14.2+) to draw the frequency wave and measure the tempo,
+// and in karaoke mode mutes the player and plays its sound back with the voice reduced.
+// Samples are handled in memory and dropped; nothing is recorded or sent. macOS asks for "System Audio Recording" once;
 // if that is refused the tap just delivers silence and the wave stays flat.
 import Accelerate
 import CoreAudio
@@ -93,6 +94,25 @@ final class AudioTap {
     private var proc: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "driftlight.audio", qos: .userInitiated)
     var running: Bool { proc != nil }
+    /// Mute the player and play its audio through `Karaoke`. Set before `start()`.
+    var karaoke = false
+    var strong = true  // the second, stronger removal pass; set before `start()`
+    private(set) var delay = 0.0  // seconds the karaoke audio runs behind the player, 0 when not in karaoke mode
+    /// The default output changed: a karaoke tap still plays to the old device until restarted.
+    var onOutputChange: () -> Void = {}
+
+    init() {
+        var a = AudioTap.address(kAudioHardwarePropertyDefaultOutputDevice)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { [weak self] _, _ in self?.onOutputChange() }
+    }
+
+    private static func outputUID() -> String? {
+        var a = address(kAudioHardwarePropertyDefaultOutputDevice), id = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id) == noErr else { return nil }
+        var b = address(kAudioDevicePropertyDeviceUID), name: Unmanaged<CFString>?, len = UInt32(MemoryLayout<CFString?>.size)
+        guard AudioObjectGetPropertyData(id, &b, 0, nil, &len, &name) == noErr else { return nil }
+        return name?.takeRetainedValue() as String?
+    }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -118,25 +138,57 @@ final class AudioTap {
         guard !ids.isEmpty else { return false }
         let desc = CATapDescription(stereoMixdownOfProcesses: ids)
         desc.isPrivate = true
-        desc.muteBehavior = .unmuted  // you keep hearing the music
+        // .mutedWhenTapped: silent only while we are reading it, so quitting or crashing gives the normal sound back
+        desc.muteBehavior = karaoke ? .mutedWhenTapped : .unmuted
         guard AudioHardwareCreateProcessTap(desc, &tap) == noErr else { return false }
-        let aggregate: [String: Any] = [
+        var aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Driftlight tap",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: desc.uuid.uuidString]],
             kAudioAggregateDeviceTapAutoStartKey: true,
         ]
+        if karaoke {  // the same device reads the tap and plays to the speakers, on one clock
+            guard let out = AudioTap.outputUID() else { stop(); return false }
+            aggregate[kAudioAggregateDeviceMainSubDeviceKey] = out
+            aggregate[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: out]]
+            aggregate[kAudioAggregateDeviceTapListKey] = [[kAudioSubTapUIDKey: desc.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]]
+        }
         guard AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device) == noErr else { stop(); return false }
         var a = AudioTap.address(kAudioTapPropertyFormat), format = AudioStreamBasicDescription(), size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         guard AudioObjectGetPropertyData(tap, &a, 0, nil, &size, &format) == noErr, format.mSampleRate > 0 else { stop(); return false }
-        let analyzer = Analyzer(rate: format.mSampleRate)
+        var rate = format.mSampleRate
+        if karaoke {
+            var r = AudioTap.address(kAudioDevicePropertyNominalSampleRate), n = UInt32(8)
+            AudioObjectGetPropertyData(device, &r, 0, nil, &n, &rate)
+        }
+        var voiceOff: Karaoke?
+        if karaoke {
+            guard let k = Karaoke(rate: rate, strong: strong) else { stop(); return false }
+            voiceOff = k; delay = k.latency
+        }
+        let analyzer = Analyzer(rate: rate)
         let channels = max(1, Int(format.mChannelsPerFrame))
-        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { [weak self] _, input, _, _, _ in
-            guard let buf = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)).first, let data = buf.mData else { return }
+        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { [weak self] _, input, _, output, _ in
+            // with an output device in the aggregate, its own inputs (a headset mic) come first and the tap comes last
+            guard let buf = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)).last, let data = buf.mData else { return }
             let all = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(buf.mDataByteSize) / 4)
             let step = buf.mNumberChannels > 1 ? channels : 1  // interleaved stereo: take the left channel
             let mono = stride(from: 0, to: all.count, by: step).map { all[$0] }
+            if let k = voiceOff {
+                var left = mono, right = step > 1 ? stride(from: 1, to: all.count, by: step).map { all[$0] } : mono
+                k.process(&left, &right)
+                var channel = 0  // first two output channels get the music, any others stay silent
+                for o in UnsafeMutableAudioBufferListPointer(output) {
+                    let width = Int(o.mNumberChannels)
+                    guard let to = o.mData?.assumingMemoryBound(to: Float.self), width > 0 else { continue }
+                    for c in 0..<width {
+                        let source = channel == 0 ? left : channel == 1 ? right : []
+                        for f in 0..<Int(o.mDataByteSize) / 4 / width { to[f * width + c] = f < source.count ? source[f] : 0 }
+                        channel += 1
+                    }
+                }
+            }
             analyzer.feed(mono) { levels, beat in
                 let bpm = analyzer.bpm
                 DispatchQueue.main.async { self?.onFrame(levels, beat, bpm) }
@@ -147,6 +199,7 @@ final class AudioTap {
     }
 
     func stop() {
+        delay = 0
         if let p = proc { AudioDeviceStop(device, p); AudioDeviceDestroyIOProcID(device, p); proc = nil }
         if device != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(device); device = AudioObjectID(kAudioObjectUnknown) }
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap); tap = AudioObjectID(kAudioObjectUnknown) }

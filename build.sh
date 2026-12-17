@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release
+.build/release/Driftlight --test-glyphs  # stops the build if any lyric letter is cut
 app=build/Driftlight.app
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Driftlight "$app/Contents/MacOS/"
@@ -20,7 +21,7 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Reads the current track and position from Spotify or Music to sync lyrics.</string>
-<key>NSAudioCaptureUsageDescription</key><string>Draws a frequency wave and measures the tempo of the music playing in Spotify or Music. Nothing is recorded or sent.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Draws a frequency wave and measures the tempo of the music playing in Spotify or Music. In karaoke mode it also plays that sound back with the vocals reduced. Nothing is recorded or sent.</string>
 </dict></plist>
 EOF
 codesign --force --sign - "$app"

@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release
 .build/release/Driftlight --test-glyphs  # stops the build if any lyric letter is cut
+.build/release/Driftlight --test-rhyme  # stops the build if the rhyme matcher breaks
 app=build/Driftlight.app
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Driftlight "$app/Contents/MacOS/"

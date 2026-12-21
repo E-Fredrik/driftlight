@@ -8,13 +8,27 @@ import CoreImage
 // bare text over the wallpaper. Everything is Core Animation with begin times, so nothing runs between line changes.
 
 enum Look: String, CaseIterable {
-    case classic, letters, frame, echo, flow, page, tiles, pop, neon, marquee, tunnel, karaoke, cutout, rhyme, comic, terminal, subtitle, depth, glass, poster, film, orbit, sticker, ribbon, flap, letter, fog, bubbles, arcade, stars, aurora, ink, papercut, lava, neonsign, chalk, sheet, billboard, collage, solo, arc, rise, drop, stretch, ramp, warp, marker, prism, cuts, polaroid, roadsign, receipt, bulbs, persona, callcard
-    /// The looks drawn in classic's language (rounded type, wallpaper kept visible): the menu's main list and Auto's pool.
-    var isCore: Bool { [.classic, .billboard, .collage, .solo, .arc, .rise, .drop, .stretch, .ramp, .warp, .marker, .prism, .cuts].contains(self) }
+    case videoPop, videoFocus, vinyl, sakura, metro, eclipse, fireflies, equalizer, nocturne, tide, hush, cadence, contact, classic, letters, frame, echo, flow, page, tiles, pop, neon, marquee, tunnel, karaoke, cutout, rhyme, comic, terminal, subtitle, depth, glass, poster, film, orbit, sticker, ribbon, flap, letter, fog, bubbles, arcade, stars, aurora, ink, papercut, lava, neonsign, chalk, sheet, billboard, collage, solo, arc, rise, drop, stretch, ramp, warp, marker, prism, cuts, polaroid, roadsign, receipt, bulbs, persona, callcard
+    /// Album scenes share a measured layout and have their own motion.
+    var isAlbum: Bool { [.vinyl, .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence].contains(self) }
+    var stacks: Bool { [.contact, .polaroid, .collage, .sticker].contains(self) }
+    var usesVideo: Bool { self == .film || self == .videoPop || self == .videoFocus }
+    var isCore: Bool { usesVideo || isAlbum || self == .contact || [.classic, .billboard, .collage, .solo, .arc, .rise, .drop, .stretch, .ramp, .warp, .marker, .prism, .cuts].contains(self) }
     /// Looks laid out for the whole screen that would break if moved or shrunk into a zone.
     var fixedLayout: Bool { [.persona, .subtitle, .page, .tiles, .marquee, .karaoke, .terminal, .film, .ribbon, .flap, .sheet, .comic, .arcade, .marker, .cuts].contains(self) }
     var title: String {
         switch self {
+        case .vinyl: return "Vinyl"
+        case .sakura: return "Cherry blossom"
+        case .metro: return "Last train"
+        case .eclipse: return "Eclipse"
+        case .fireflies: return "Fireflies"
+        case .equalizer: return "Soundcheck"
+        case .nocturne: return "Nocturne"
+        case .tide: return "Silk tide"
+        case .hush: return "Hush"
+        case .cadence: return "Cadence"
+        case .contact: return "Photo strip"
         case .classic: return "Classic"
         case .letters: return "Giant letters"
         case .frame: return "Framed word"
@@ -31,11 +45,13 @@ enum Look: String, CaseIterable {
         case .rhyme: return "Rhyme colours"
         case .comic: return "Comic bubble"
         case .terminal: return "Terminal"
-        case .subtitle: return "Subtitle bar"
+        case .subtitle: return "Lower third"
         case .depth: return "Depth of field"
         case .glass: return "Liquid glass"
         case .poster: return "Typographic poster"
         case .film: return "Cinematic film"
+        case .videoPop: return "Video pop"
+        case .videoFocus: return "Director’s focus"
         case .orbit: return "Orbit"
         case .sticker: return "Stickers"
         case .polaroid: return "Polaroid"
@@ -99,14 +115,35 @@ struct LookContext {
     var beat: CGFloat = 0.02  // how hard the whole scene pulses on a beat
     var calm = true        // gentle motion: no camera zoom, beat pulses, flicker, spins or big slides
     var edit = false       // a fast or high-BPM song: motion on, whip and zoom cuts between lines
+    var videoBackdrop = false
     var cut = false        // reel edit: a new look cuts in with a slide, zoom or push instead of a fade
 }
 
 final class LookScene {
     let host = CALayer()
+    private let videos: VideoLibrary
+    init(videos: VideoLibrary = .shared) { self.videos = videos }
+    private(set) var video: VideoScreen?
+    weak var desktop: NSWindow?
+    private var youtube: YouTubePanel?
+    private(set) var playerFrame: CGRect?
+    var videoEnabled = true {
+        didSet { video?.enabled = videoEnabled; youtube?.enabled = videoEnabled }
+    }
+    func syncVideo(_ time: Double, offset: Double) {
+        video?.sync(time, offset: offset)
+        youtube?.sync(time+offset)
+    }
+    private func releaseVideo() {
+        youtube?.stop()
+        youtube = nil; playerFrame = nil
+        video?.stop()
+        video = nil
+    }
     private var card: CALayer?, clip: CALayer?
     private var cardKey = ""
     private var line: CALayer?, prev: CALayer?
+    private var keepsakes: [CALayer] = []
     private var lastBlock: CGFloat = 0
     private var last: (Look, LookContext, String, String, [Double], String, String)?
 
@@ -114,11 +151,12 @@ final class LookScene {
     private var area = CGRect.zero, u: CGFloat = 0
     private var ink = NSColor.white, accent = NSColor.white, palette: [NSColor] = []
     private var mode = Backdrop.card, scale: CGFloat = 2, reduce = false, quiet = false
-    private var cover: CGImage?, curLook = Look.classic, lastFlash: CFTimeInterval = 0, lastBeat: CFTimeInterval = 0
+    private var cover: CGImage?, curLook = Look.classic, lastBeat: CFTimeInterval = 0
     private var rate = 1.0, beatAmp: CGFloat = 0.02, cutOn = false, calm = true, script = false, chalk = false, rounded = false, outlined = false
-    private var caption: CALayer?
     private var ribbon: (line: CAShapeLayer, items: [(l: CALayer, x: CGFloat)])?
     private var phase: CGFloat = 0
+    private var ribbonEnergy: CGFloat = 0.1
+    private var spectrumBars: [CAShapeLayer] = []
     private var lastLook = Look.classic
     private var edit = false
     private var wordBoxes: [CALayer] = []  // every word drawn by `sungWord`, so a line can be bent along a curve
@@ -148,22 +186,44 @@ final class LookScene {
 
     func show(_ look: Look, _ c: LookContext, _ cur: String, _ next: String, _ delays: [Double], roman: String = "", trans: String = "", born: CFTimeInterval, quiet: Bool = false) {
         let toks = lyricTokens(cur)
-        guard look != .classic, !toks.isEmpty, c.size.width > 100 else { hide(); return }
+        let source = look.usesVideo || (c.videoBackdrop && c.mode != .card && videos.nativeSource != nil) ? videos.url : nil
+        let clipID = source.flatMap(YouTubeClip.id)
+        if source == nil || youtube?.id != clipID || (clipID != nil && video != nil) { releaseVideo() }
+        guard look != .classic, (!toks.isEmpty || source != nil), c.size.width > c.insets.left + c.insets.right + 100, c.size.height > c.insets.top + c.insets.bottom + 100 else { hide(); return }
         last = (look, c, cur, next, delays, roman, trans)
-        let eff: Backdrop = look == .subtitle ? .wallpaper : c.mode  // the subtitle bar is always a bar over the wallpaper
+        let eff: Backdrop = source != nil && c.mode == .wallpaper ? .takeover : c.mode
         self.born = born; scale = c.scale; reduce = c.reduce; mode = eff; accent = c.accent; palette = c.palette; self.quiet = quiet
-        cover = c.cover; curLook = look; edit = c.edit; calm = c.calm && !c.edit; accent2 = otherTone(); rate = calm ? min(c.speed, 1) : c.speed; beatAmp = c.beat; cutOn = c.cut; pulseTargets = []; ribbon = nil; wordBoxes = []; script = look == .letter; chalk = look == .chalk; rounded = look.isCore && look != .marker; outlined = [.neon, .neonsign, .echo].contains(look)
+        cover = c.cover; curLook = look; edit = c.edit && !c.calm && !look.isAlbum && !look.stacks && !look.usesVideo; calm = c.calm; accent2 = otherTone(); rate = calm ? min(c.speed, 1) : c.speed; beatAmp = c.beat; cutOn = c.cut; pulseTargets = []; ribbon = nil; wordBoxes = []; script = look == .letter; chalk = look == .chalk; rounded = look.isCore && look != .marker; outlined = [.neon, .neonsign, .echo].contains(look)
 
         let ins = c.insets
         let availW = c.size.width - ins.left - ins.right, availH = c.size.height - ins.top - ins.bottom
         switch eff {
         case .takeover: area = CGRect(origin: .zero, size: c.size)
         case .card:
-            let h = max(220, min(availH * 0.7, availW * 0.6 / 1.6))
+            let h = min(availH * 0.7, availW * 0.6 / 1.6)
             area = CGRect(x: ins.left + (availW - h * 1.6) / 2, y: ins.bottom + (availH - h) / 2, width: h * 1.6, height: h)
         case .wallpaper:
-            area = look == .subtitle ? CGRect(x: ins.left + availW * 0.12, y: ins.bottom + availH * 0.05, width: availW * 0.76, height: max(availH * 0.2, 120))
-                                     : CGRect(x: ins.left, y: ins.bottom, width: availW, height: availH)
+            area = CGRect(x: ins.left, y: ins.bottom, width: availW, height: availH)
+        }
+        if let clipID {
+            if eff == .card {
+                let height = min(availH*0.90, max(area.height, 410))
+                let width = min(availW*0.93, max(area.width, 480))
+                area = CGRect(x: ins.left+(availW-width)/2, y: ins.bottom+(availH-height)/2, width: width, height: height)
+            }
+            let fullPlayer = eff == .takeover && videos.fullYouTube && min(area.width, area.height) >= 200
+            playerFrame = fullPlayer
+                ? CGRect(origin: .zero, size: area.size)
+                : YouTubeClip.frame(in: area.size, top: 0, takeoverInsets: eff == .takeover ? ins : nil)
+            if let desktop, desktop.screen == NSScreen.screens.first, let frame = playerFrame {
+                let rect = frame.offsetBy(dx: area.minX, dy: area.minY)
+                if let youtube, youtube.captions == fullPlayer { youtube.place(parent: desktop, frame: rect) }
+                else {
+                    youtube?.stop()
+                    youtube = YouTubePanel(id: clipID, parent: desktop, frame: rect, captions: fullPlayer)
+                    youtube?.enabled = videoEnabled
+                }
+            } else if desktop != nil { playerFrame = nil }
         }
         u = area.height
         words = toks.map { $0.text }
@@ -172,18 +232,31 @@ final class LookScene {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let coverID = c.cover.map { Int(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0
-        let key = "\(look.rawValue)|\(coverID)|\(eff.rawValue)|\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))"
-        if card == nil || key != cardKey { buildCard(look); cardKey = key }
+        let sceneID = source.map { "video:" + $0.absoluteString } ?? "\(look.rawValue)|\(coverID)"
+        let key = "\(LyricStage.title)|\(c.reduce)|\(sceneID)|\(eff.rawValue)|\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))"
+        if card == nil || key != cardKey { buildCard(source == nil ? look : .film); cardKey = key }
+        if toks.isEmpty || playerFrame == CGRect(origin: .zero, size: area.size) {
+            if let line { fade(line, 0.2) }
+            line = nil
+            CATransaction.commit()
+            return
+        }
         ink = inkColor(look)
-        let old = line, oldCap = caption
-        caption = nil
+        let old = line
         let g = CALayer()
+        let phrase = CALayer()
+        phrase.name = "phrase"
+        phrase.frame = CGRect(origin: .zero, size: area.size)
+        phrase.addSublayer(g)
         g.frame = CGRect(origin: .zero, size: area.size)
-        if eff == .wallpaper && look != .subtitle && !look.isCore {
+        if eff == .wallpaper && !look.isCore {
             g.shadowColor = NSColor.black.cgColor; g.shadowOpacity = 0.55; g.shadowRadius = u * 0.02; g.shadowOffset = CGSize(width: 0, height: -2)
         }
+        if !quiet { phraseIndex = (phraseIndex + 1) % 4 }
         var block: CGFloat = 0
         switch look {
+        case .vinyl, .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence: buildAlbumLine(g, look, toks)
+        case .contact: buildPolaroid(g, strip: true)
         case .letters: buildLetters(g)
         case .frame: buildFrame(g)
         case .echo: buildEcho(g)
@@ -204,6 +277,7 @@ final class LookScene {
         case .glass: buildGlass(g, c.history, next)
         case .poster: buildPoster(g, next)
         case .film: buildFilm(g)
+        case .videoPop, .videoFocus: buildVideoWords(g, focus: look == .videoFocus)
         case .orbit: buildOrbit(g)
         case .sticker: buildSticker(g)
         case .polaroid: buildPolaroid(g)
@@ -240,24 +314,51 @@ final class LookScene {
         case .cuts: buildCuts(g)
         case .classic: break
         }
-        if look != .cuts && look != .subtitle {
+        if !look.usesVideo && look != .cuts && look != .subtitle && !look.isAlbum && !look.stacks && !reduce {
             if look.isCore && ![.marker, .arc, .ramp].contains(look) { bend() }
             let bleed = look == .tiles || look == .page  // drawn edge to edge: these only move inside themselves
             if !bleed { applyZone(g, k: look.fixedLayout ? 0.3 : look.isCore ? 1 : 0.55, warped: !look.fixedLayout) }
         }
         if edit && !quiet && !reduce && ![.ramp, .warp, .cuts, .marker].contains(look) {  // highlight edit: each line whips in from a side
-            let a = CABasicAnimation(keyPath: "position.x"); a.isAdditive = true; a.fromValue = (Bool.random() ? 1 : -1) * area.width * 0.3; a.toValue = 0
+            let a = CABasicAnimation(keyPath: "position.x"); a.isAdditive = true; a.fromValue = (Bool.random() ? 1 : -1) * area.width * 0.12; a.toValue = 0
             a.duration = 0.45; a.timingFunction = CAMediaTimingFunction(controlPoints: 0.04, 0.95, 0.12, 1); a.beginTime = born; a.fillMode = .backwards
-            g.add(a, forKey: "cutIn")
+            phrase.add(a, forKey: "cutIn")
         }
-        clip?.addSublayer(g)
-        buildCaptions(roman, trans, look: look)
+        if let clip {
+            clip.addSublayer(phrase)
+            compose(readings(roman, trans), in: g, clip: phrase, insets: c.insets)
+            if !quiet {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0; fade.toValue = 1; fade.duration = c.edit ? 0.12 : 0.26
+                if c.edit && calm && !reduce && !look.stacks {
+                    let glide = CABasicAnimation(keyPath: "position.x")
+                    glide.isAdditive = true; glide.fromValue = area.width * (phraseIndex%2 == 0 ? 0.025 : -0.025)
+                    glide.toValue = 0; glide.duration = 0.29
+                    glide.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.78, 0.18, 1)
+                    phrase.add(glide, forKey: "glide")
+                }
+                phrase.add(fade, forKey: "phrase")
+            }
+        }
         CATransaction.commit()
 
-        if let oc = oldCap { if quiet { oc.removeFromSuperlayer() } else { fade(oc, 0.12) } }
         if let old {
             if quiet { old.removeFromSuperlayer() }
-            else if look == .flow {  // the old line drifts up and stays as a faint ghost above the new one
+            else if look.stacks && !reduce {
+                old.sublayers?.first(where: { $0.name == "readings" })?.removeFromSuperlayer()
+                keepsakes.append(old)
+                if keepsakes.count > 2 { fade(keepsakes.removeFirst(), 0.32) }
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(0.48)
+                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.22, 0.8, 0.28, 1))
+                for (i, item) in keepsakes.reversed().enumerated() {
+                    item.opacity = i == 0 ? 0.66 : 0.40
+                    item.position = CGPoint(x: area.width * (i == 0 ? 0.21 : 0.79), y: u * (i == 0 ? 0.64 : 0.37))
+                    item.transform = CATransform3DMakeScale(mode == .wallpaper ? 0.22 : 0.30, mode == .wallpaper ? 0.22 : 0.30, 1)
+                    item.transform = CATransform3DRotate(item.transform, i == 0 ? -0.10 : 0.09, 0, 0, 1)
+                }
+                CATransaction.commit()
+            } else if look == .flow {  // the old line drifts up and stays as a faint ghost above the new one
                 if let p = prev { fade(p, 0.25) }
                 CATransaction.begin()
                 CATransaction.setAnimationDuration(0.35)
@@ -266,22 +367,17 @@ final class LookScene {
                 old.opacity = 0.14
                 CATransaction.commit()
                 prev = old
-            } else if look == .pop && mode != .wallpaper {  // opaque colour under the next wipe, never a fade to the wallpaper
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { old.removeFromSuperlayer() }
-            } else if (lastLook == .ramp || lastLook == .warp) && !reduce { speedOut(old, zoom: lastLook == .warp)
-            } else if edit && !reduce { speedOut(old, zoom: Bool.random())
-            } else { fade(old, 0.12) }
+            } else if lively && (lastLook == .ramp || lastLook == .warp) { speedOut(old, zoom: lastLook == .warp)
+            } else { fade(old, c.edit ? 0.14 : 0.26) }
         }
         if look == .flow { lastBlock = block }
-        line = g
+        line = phrase
         lastLook = look
     }
 
-    /// A beat from the audio tap: the whole scene bumps a little (more for fast, loud music), bars and rays bump harder, and
-    /// Colour pop also flashes (a faint white wash, or a small kick over the wallpaper). Rate-limited and small, for
-    /// photosensitivity; off with Reduce Motion or the menu toggle.
+    /// Rate-limited pulses move the phrase and its readings together.
     func beat(energy: Double = 1) {
-        guard Self.pulseOn || edit, lively, let clip, let g = line else { return }
+        guard Self.pulseOn, lively, let g = line else { return }
         let now = CACurrentMediaTime()
         guard now - lastBeat > 0.18 else { return }
         lastBeat = now
@@ -293,20 +389,24 @@ final class LookScene {
         }
         bump(g, amp)
         for t in pulseTargets { bump(t, amp * 4) }
-        guard curLook == .pop, mode != .wallpaper, now - lastFlash > 0.4 else { return }
-        lastFlash = now
-        let f = CALayer()
-        f.frame = clip.bounds; f.backgroundColor = NSColor.white.cgColor; f.opacity = 0
-        clip.addSublayer(f)
-        let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = 0.14; a.toValue = 0; a.duration = 0.2; a.beginTime = now
-        f.add(a, forKey: "flash")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { f.removeFromSuperlayer() }
+    }
+
+    func classicBackdrop(size: CGSize, mode: Backdrop, accent: NSColor, cover: CGImage?, visible: Bool) {
+        releaseVideo()
+        guard visible, mode == .takeover else { hide(); return }
+        let key = "classic|\(size)|\(LyricStage.title)|\(accent)"
+        guard key != cardKey else { return }
+        last = nil; self.mode = mode; self.accent = accent; self.cover = cover
+        palette = LyricStage.palette; accent2 = otherTone(); cutOn = false
+        area = CGRect(origin: .zero, size: size); u = size.height
+        buildCard(.classic); cardKey = key
     }
 
     func hide() {
+        releaseVideo()
         guard let c = card else { return }
-        card = nil; clip = nil; line = nil; prev = nil; cardKey = ""; last = nil
+        spectrumBars.removeAll(); ribbon = nil
+        keepsakes.removeAll(); card = nil; clip = nil; line = nil; prev = nil; cardKey = ""; last = nil
         fade(c, 0.3)
     }
 
@@ -341,9 +441,10 @@ final class LookScene {
     private func buildCard(_ look: Look) {
         let hadCard = card != nil
         if let old = card {  // stays opaque underneath until the new card is in, so the wallpaper never shows through
-            if mode == .wallpaper { fade(old, 0.2) } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { old.removeFromSuperlayer() } }
+            if mode == .wallpaper { fade(old, 0.2) } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.60) { old.removeFromSuperlayer() } }
         }
-        prev = nil; line = nil; caption = nil
+        spectrumBars.removeAll()
+        keepsakes.removeAll(); prev = nil; line = nil
         let card = CALayer()
         card.frame = area
         let clip = CALayer()
@@ -356,11 +457,11 @@ final class LookScene {
             card.shadowOffset = CGSize(width: 0, height: -u * 0.03)
             card.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
-        if mode != .wallpaper || look == .subtitle, let bg = background(look) { bg.frame = clip.bounds; clip.addSublayer(bg) }
+        if mode != .wallpaper, let bg = background(look) { bg.frame = clip.bounds; clip.addSublayer(bg) }
         card.addSublayer(clip)
         host.addSublayer(card)
         self.card = card; self.clip = clip
-        if cutOn && hadCard && mode != .wallpaper && lively {  // reel edit: the new scene cuts in over the old one
+        if cutOn && hadCard && mode == .card && lively {  // reel edit: the new scene cuts in over the old one
             let kind = Int.random(in: 0..<3)
             let t = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.2, 1)
             if kind == 2 {
@@ -374,8 +475,8 @@ final class LookScene {
             }
             return
         }
-        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0; a.toValue = 1; a.duration = 0.25
-        card.add(a, forKey: "in")
+        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0; a.toValue = 1; a.duration = mode == .takeover ? 0.55 : 0.28
+        if mode != .takeover || (video == nil && playerFrame == nil) { card.add(a, forKey: "in") }
         if lively && mode == .card {
             let s = CASpringAnimation(keyPath: "transform.scale"); s.fromValue = 0.93; s.toValue = 1
             s.damping = 14; s.stiffness = 200; s.mass = 1; s.duration = s.settlingDuration
@@ -426,8 +527,9 @@ final class LookScene {
             }
         }
         switch look {
-        case .billboard, .collage, .solo, .arc, .rise, .drop, .stretch, .ramp, .warp, .marker, .prism, .cuts:  // the song's own colours, wallpaper still showing through
-            return mesh(alpha: mode == .card ? 0.95 : 0.74, dark: 0.5)
+        case .vinyl, .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence, .contact: return albumArt(look, size: area.size)
+        case .billboard, .collage, .solo, .arc, .rise, .drop, .stretch, .ramp, .warp, .marker, .prism, .cuts:  // the song's own colours
+            return mesh(alpha: 1, dark: 0.5)
         case .ribbon, .flap: return calm()
         case .ink: return gradient([tone(srgbRed: 0.03, green: 0.06, blue: 0.10, alpha: 1), tone(srgbRed: 0.01, green: 0.02, blue: 0.04, alpha: 1)], radial: false)
         case .neonsign: return gradient([tone(srgbRed: 0.10, green: 0.05, blue: 0.06, alpha: 1), tone(srgbRed: 0.02, green: 0.01, blue: 0.03, alpha: 1)], radial: false)
@@ -581,7 +683,7 @@ final class LookScene {
         case .terminal: return solid(0.02, 0.05, 0.03)
         case .depth: return gradient([tone(srgbRed: 0.10, green: 0.10, blue: 0.14, alpha: 1), tone(srgbRed: 0.02, green: 0.02, blue: 0.04, alpha: 1)], radial: true)
         case .subtitle:
-            let l = CALayer(); l.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor; l.cornerRadius = u * 0.18; return l
+            return mesh(alpha: 1, dark: 0.6)
         case .comic:
             let l = calm()
             let dots = CAReplicatorLayer()
@@ -619,8 +721,24 @@ final class LookScene {
                 l.addSublayer(blob)
             }
             return l
-        case .film:
-            let l = solid(0.02, 0.02, 0.03)
+        case .film, .videoPop, .videoFocus:
+            let l = mesh(alpha: 1, dark: 0.50)
+            l.bounds = CGRect(origin: .zero, size: area.size)
+            if let source = videos.url, YouTubeClip.id(source) == nil {
+                let screen = video ?? VideoScreen()
+                video = screen
+                screen.enabled = videoEnabled
+                screen.mount(source, in: l)
+                let scrim = CAGradientLayer()
+                scrim.frame = l.bounds
+                let opacity: [CGFloat] = mode == .takeover ? [0.45, 0.13, 0.035] : [0.74, 0.24, 0.07]
+                scrim.colors = opacity.map { NSColor.black.withAlphaComponent($0).cgColor }
+                scrim.locations = [0, 0.44, 1]
+                l.addSublayer(scrim)
+                // Let the picture run to all four edges. Keep the signature film
+                // treatment for cards and the artwork fallback only.
+                if mode == .takeover { return l }
+            }
             let vig = CAGradientLayer()
             vig.type = .radial; vig.startPoint = CGPoint(x: 0.5, y: 0.5); vig.endPoint = CGPoint(x: 1, y: 1)
             vig.colors = [NSColor.clear.cgColor, NSColor.black.withAlphaComponent(0.75).cgColor]
@@ -629,7 +747,7 @@ final class LookScene {
             l.addSublayer(warm); l.addSublayer(vig)
             let grain = CALayer()
             grain.frame = CGRect(x: -20, y: -20, width: area.width + 40, height: area.height + 40)
-            grain.backgroundColor = Self.grain.cgColor; grain.opacity = 0.12
+            grain.backgroundColor = Self.grain.cgColor; grain.opacity = video == nil ? 0.12 : 0.035
             if lively {
                 let j = CAKeyframeAnimation(keyPath: "position")
                 let c = grain.position
@@ -638,13 +756,13 @@ final class LookScene {
                 grain.add(j, forKey: "jitter")
             }
             l.addSublayer(grain)
-            for top in [true, false] {
+            for top in [true, false] where playerFrame == nil {
                 let bar = CALayer(); bar.backgroundColor = NSColor.black.cgColor
                 bar.frame = CGRect(x: 0, y: top ? area.height * 0.9 : 0, width: area.width, height: area.height * 0.1)
                 l.addSublayer(bar)
             }
             return l
-        case .classic: return nil
+        case .classic: return mesh(alpha: 1, dark: 0.62)
         }
     }
 
@@ -684,13 +802,26 @@ final class LookScene {
     }
     private func txt(_ s: String, _ size: CGFloat, _ color: NSColor, weight: NSFont.Weight = .heavy, serif: Bool = false,
                      outline: NSColor? = nil, outlineWidth: CGFloat = 3, mono: Bool = false) -> Txt {
+        var color = color
+        var isKey = false
+        if !curLook.isAlbum, !palette.isEmpty, let rgb = color.usingColorSpace(.sRGB) {
+            var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
+            rgb.getHue(&h, saturation: &sat, brightness: &br, alpha: &al)
+            if br > 0.8 && sat < 0.2 {  // white text takes a tint of the cover, and the key word the cover's colour with a highlighter like Classic
+                if size > u * 0.07, outline == nil, let k = keyWord(), Self.letters(s) == Self.letters(words[k]) { isKey = true; color = lighter(accent).withAlphaComponent(al) }
+                else { color = (rgb.blended(withFraction: 0.2, of: accent) ?? rgb) }
+            }
+        }
         var attrs: [NSAttributedString.Key: Any] = [.font: font(size, weight, serif, mono), .foregroundColor: color]
         if let o = outline { attrs[.strokeColor] = o; attrs[.strokeWidth] = outlineWidth }
         let a = NSAttributedString(string: s, attributes: attrs)
         let sz = a.size()
         let w = ceil(sz.width) + 2, h = ceil(sz.height)
-        return Txt(l: LyricText(a, box: CGRect(x: 0, y: 0, width: w, height: h), align: .center, scale: scale), w: w, h: h)
+        let l = LyricText(a, box: CGRect(x: 0, y: 0, width: w, height: h), align: .center, scale: scale)
+        if isKey { l.backgroundColor = accent.withAlphaComponent(0.3).cgColor; l.cornerRadius = h * 0.22 }  // the highlighter stroke
+        return Txt(l: l, w: w, h: h)
     }
+    private static func letters(_ s: String) -> String { s.lowercased().filter { $0.isLetter } }
     /// The whole word in `dim` with its first `upto` characters in `lit`: one layer, so nothing shifts as letters light up.
     private func txtLit(_ s: String, _ size: CGFloat, lit: NSColor, dim: NSColor, upto: Int, weight: NSFont.Weight = .bold) -> Txt {
         let a = NSMutableAttributedString(string: s, attributes: [.font: font(size, weight, false), .foregroundColor: dim])
@@ -707,9 +838,9 @@ final class LookScene {
         l.opacity = 0
         let dur = max(e - s, 0.03)
         let a = CAKeyframeAnimation(keyPath: "opacity")
-        if flicker && lively {
+        if flicker && lively && dur > 0.45 {
             let raw = [0.0, 0.04, 0.08, 0.12, 0.18].map { min($0, dur * 0.45) }
-            a.values = [0.0, 1.0, 0.25, 1.0, 0.7, 1.0]
+            a.values = [0.0, 0.65, 0.84, 0.92, 1.0, 1.0]
             a.keyTimes = (raw + [dur]).map { NSNumber(value: $0 / dur) }
         } else { a.values = [1.0, 1.0]; a.keyTimes = [0, 1] }
         a.duration = dur; a.beginTime = born + s
@@ -865,7 +996,7 @@ final class LookScene {
     private struct Flow { var size: CGFloat; var rows: [[Int]]; var widths: [CGFloat]; var rowW: [CGFloat]; var gap: CGFloat; var lineH: CGFloat; var block: CGFloat }
 
     /// Flows the words into rows no wider than `maxW`, shrinking the type until the block is no taller than `maxH`.
-    private func flowFit(_ size0: CGFloat, maxW: CGFloat, maxH: CGFloat, weight: NSFont.Weight = .heavy, lineK: CGFloat = 1.02, serif: Bool = false, gapK: CGFloat = 0.26) -> Flow {
+    private func flowFit(_ size0: CGFloat, maxW: CGFloat, maxH: CGFloat, weight: NSFont.Weight = .heavy, lineK: CGFloat = 1.02, serif: Bool = false, gapK: CGFloat = 0.26, spaces: [Bool]? = nil) -> Flow {
         var size = size0
         var f = Flow(size: size, rows: [[]], widths: [], rowW: [0], gap: 0, lineH: 0, block: 0)
         for _ in 0..<6 {
@@ -873,14 +1004,16 @@ final class LookScene {
             var rows: [[Int]] = [[]], rowW: [CGFloat] = [0]
             let gap = size * gapK
             for i in words.indices {
+                let gap = spaces?[i] == false ? 0 : gap
                 if !rows[rows.count - 1].isEmpty && rowW[rowW.count - 1] + gap + widths[i] > maxW { rows.append([]); rowW.append(0) }
                 rowW[rowW.count - 1] += (rows[rows.count - 1].isEmpty ? 0 : gap) + widths[i]
                 rows[rows.count - 1].append(i)
             }
             let lineH = size * lineK
             f = Flow(size: size, rows: rows, widths: widths, rowW: rowW, gap: gap, lineH: lineH, block: lineH * CGFloat(rows.count))
-            if f.block <= maxH { break }
-            size *= 0.82
+            let widest = rowW.max() ?? 0
+            if f.block <= maxH && widest <= maxW { break }
+            size *= min(0.88, maxW / max(1, widest))
         }
         return f
     }
@@ -992,10 +1125,10 @@ final class LookScene {
             place(t, cx, y, in: g)
         }
         // camera: push in on the sung line
-        let zoom: CGFloat = 1.7
+        let zoom: CGFloat = 1.12
         g.anchorPoint = CGPoint(x: min(max(anchorX / area.width, 0.2), 0.8), y: 0.5)
         g.position = CGPoint(x: g.anchorPoint.x * area.width, y: area.height / 2)
-        g.transform = CATransform3DMakeScale(lively ? zoom : 1.25, lively ? zoom : 1.25, 1)
+        g.transform = CATransform3DMakeScale(lively ? zoom : 1, lively ? zoom : 1, 1)
         if lively && !quiet {
             let z = CABasicAnimation(keyPath: "transform.scale"); z.fromValue = 1.0; z.toValue = zoom; z.duration = 0.6
             z.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); z.fillMode = .backwards; z.beginTime = born
@@ -1037,7 +1170,7 @@ final class LookScene {
         let cols = palette + popBase
         for i in words.indices where !done(i) {
             let s = start(i), e = end(i)
-            let col = cols[i % cols.count]
+            let col = lighter(cols[i % cols.count])
             let t = txt(words[i], fit(words[i], u * 0.34, maxW: area.width * 0.9), col)
             t.l.shadowColor = col.cgColor; t.l.shadowOpacity = 0.55; t.l.shadowRadius = u * 0.03; t.l.shadowOffset = .zero
             place(t, area.width / 2, area.height * 0.55, in: g); window(t.l, s, e)
@@ -1069,7 +1202,15 @@ final class LookScene {
 
     /// The line is one long outlined strip that scrolls to keep the sung word centred; sung words fill in.
     private func buildMarquee(_ g: CALayer, _ next: String, karaoke: Bool = false) {
-        let size = u * 0.34, gap = size * 0.35
+        if !lively {
+            let f = flowFit(u * 0.135, maxW: area.width * 0.83, maxH: u * 0.5, lineK: 1.22)
+            let points = flowSpots(f, centerX: area.midX - area.minX, centerY: u * 0.55)
+            for i in words.indices {
+                sungWord(g, i, size: f.size, at: points[i], dim: 0.5, tint: karaoke ? lighter(accent) : ink)
+            }
+            return
+        }
+        let size = u * 0.20, gap = size * 0.28
         var xs: [CGFloat] = [], x: CGFloat = 0
         let ts = words.map { txt($0, size, karaoke ? accent : ink) }
         for t in ts { xs.append(x + t.w / 2); x += t.w + gap }
@@ -1384,8 +1525,8 @@ final class LookScene {
 
     /// A translucent bar for quiet parts: the line in dim text that brightens word by word.
     private func buildSubtitle(_ g: CALayer) {
-        let f = flowFit(u * 0.34, maxW: area.width * 0.9, maxH: u * 0.8, weight: .semibold, lineK: 1.15)
-        let spots = flowSpots(f, centerX: area.width / 2, centerY: area.height / 2)
+        let f = flowFit(u * 0.073, maxW: area.width * 0.9, maxH: u * 0.33, weight: .semibold, lineK: 1.15)
+        let spots = flowSpots(f, centerX: area.width / 2, centerY: area.height * 0.29)
         for i in words.indices {
             let base = txt(words[i], f.size, NSColor.white.withAlphaComponent(0.5), weight: .semibold)
             place(base, spots[i].x, spots[i].y, in: g)
@@ -1428,13 +1569,13 @@ final class LookScene {
     /// Apple Music style: the current line large with words lighting up, earlier lines blurred and dim above, the next below,
     /// all on a frosted panel over drifting colour blobs.
     private func buildGlass(_ g: CALayer, _ history: [String], _ next: String) {
-        let panelW = area.width * 0.86, panelH = u * 0.84
+        let panelW = area.width * (mode == .wallpaper ? 0.58 : 0.81), panelH = u * (mode == .wallpaper ? 0.39 : 0.72)
         let panel = CALayer()
         panel.bounds = CGRect(x: 0, y: 0, width: panelW, height: panelH)
         panel.position = CGPoint(x: area.width / 2, y: u * 0.5)
         panel.cornerRadius = u * 0.06
-        panel.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
-        panel.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor; panel.borderWidth = 1.5
+        panel.backgroundColor = (mode == .wallpaper ? NSColor.black.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.075)).cgColor
+        panel.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor; panel.borderWidth = 1
         if let blur = CIFilter(name: "CIGaussianBlur") { blur.setValue(u * 0.03, forKey: kCIInputRadiusKey); panel.backgroundFilters = [blur] }
         g.addSublayer(panel)
         let f = flowFit(u * 0.12, maxW: panelW * 0.84, maxH: u * 0.4, weight: .bold, lineK: 1.12)
@@ -1465,7 +1606,7 @@ final class LookScene {
     /// Swiss poster: the words stacked as huge left-aligned rows that slide in from alternating sides, outlined until sung.
     private func buildPoster(_ g: CALayer, _ next: String) {
         let rowsN = min(words.count, 4), per = Int(ceil(Double(words.count) / Double(rowsN)))
-        let rows = (0..<rowsN).map { Array(words.indices[($0 * per)..<min(($0 + 1) * per, words.count)]) }.filter { !$0.isEmpty }
+        let rows = stride(from: 0, to: words.count, by: per).map { Array($0..<min($0 + per, words.count)) }
         let x0 = area.width * 0.07, maxW = area.width * 0.86
         let base = u * (rows.count == 1 ? 0.45 : rows.count == 2 ? 0.3 : rows.count == 3 ? 0.23 : 0.19)
         var size = base
@@ -1499,17 +1640,71 @@ final class LookScene {
         }
     }
 
+    /// Emphasize sung words while keeping the rest of the phrase readable over moving footage.
+    private func buildVideoWords(_ g: CALayer, focus: Bool) {
+        let face: NSFont.Weight = focus ? .semibold : .heavy
+        let flow = flowFit(u * (focus ? 0.092 : 0.125), maxW: area.width * 0.74, maxH: u*0.38,
+                           weight: face, lineK: 1.20, gapK: 0.18)
+        let center = focus ? 0.39 : 0.54
+        let points = flowSpots(flow, centerX: area.width/2, centerY: u*center)
+        let pearl = accent.blended(withFraction: 0.50, of: .white) ?? .white
+        let key = keyWord() ?? words.count/2
+        for i in words.indices {
+            let group = CALayer()
+            group.position = points[i]
+            group.shadowColor = NSColor.black.cgColor
+            group.shadowOpacity = 0.92; group.shadowRadius = flow.size * 0.06
+            group.shadowOffset = CGSize(width: 0, height: -1.5)
+            g.addSublayer(group)
+            let base = txt(words[i], flow.size, NSColor.white.withAlphaComponent(focus ? 0.46 : 0.55), weight: face)
+            let bright = txt(words[i], flow.size, i == key ? pearl : .white, weight: face)
+            for t in [base, bright] {
+                t.l.backgroundColor = nil
+                t.l.position = .zero
+                group.addSublayer(t.l)
+            }
+            guard !done(i) else { continue }
+            let at = start(i)
+            if focus && !reduce && LyricStage.sweep {
+                wipe(bright.l, at: at, dur: spoken(i, chars: words[i].count))
+            } else { appear(bright.l, at) }
+            guard !reduce else { continue }
+            let duration = min(0.48, max(0.22, end(i)-at))
+            let emphasis = CAKeyframeAnimation(keyPath: focus ? "position.y" : "transform.scale")
+            if focus {
+                emphasis.isAdditive = true
+                emphasis.values = [0, flow.size * (calm ? 0.06 : 0.12), 0]
+            } else {
+                emphasis.values = [0.98, calm ? 1.07 : 1.13, 1]
+            }
+            emphasis.duration = duration; emphasis.beginTime = born + at
+            emphasis.keyTimes = [0, 0.33, 1]; emphasis.calculationMode = .cubic
+            group.add(emphasis, forKey: "sung")
+            if focus {
+                let dash = CALayer()
+                dash.bounds = CGRect(x: 0, y: 0, width: bright.w*0.72, height: max(1.4, flow.size*0.032))
+                dash.position = CGPoint(x: 0, y: -bright.h*0.52)
+                dash.cornerRadius = dash.bounds.height/2; dash.backgroundColor = pearl.cgColor
+                group.addSublayer(dash)
+                window(dash, at, min(end(i), at+1.6))
+            }
+        }
+    }
+
     /// A movie subtitle: serif words fade in one by one in the lower third while the frame pushes in slowly, with a light leak.
     private func buildFilm(_ g: CALayer) {
         let f = flowFit(u * 0.085, maxW: area.width * 0.78, maxH: u * 0.3, weight: .regular, lineK: 1.2, serif: true)
-        let spots = flowSpots(f, centerX: area.width / 2, centerY: u * 0.27)
+        let spots = flowSpots(f, centerX: area.width / 2, centerY: u * 0.34)
         for i in words.indices {
             let t = txt(words[i], f.size, tone(srgbRed: 1, green: 0.96, blue: 0.88, alpha: 1), weight: .regular, serif: true)
+            t.l.backgroundColor = nil
+            t.l.shadowOpacity = 0.85; t.l.shadowRadius = f.size*0.08; t.l.shadowOffset = CGSize(width: 0, height: -2)
             place(t, spots[i].x, spots[i].y, in: g)
-            let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0; a.toValue = 1; a.duration = 0.45; a.beginTime = born + start(i); a.fillMode = .backwards
+            if done(i) { continue }
+            let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0; a.toValue = 1; a.duration = min(0.30, max(0.09, end(i)-start(i))); a.beginTime = born + start(i); a.fillMode = .backwards
             t.l.add(a, forKey: "fade")
         }
-        guard lively else { return }
+        guard lively, playerFrame == nil else { return }
         let total = max(d[words.count], 1) + 2
         let push = CABasicAnimation(keyPath: "transform.scale")
         push.fromValue = 1.0; push.toValue = 1.05; push.duration = total; push.beginTime = born; push.fillMode = .backwards
@@ -1531,7 +1726,7 @@ final class LookScene {
     /// The words sit on a ring that turns so the sung word comes round to the top, where it is shown big in the middle.
     private func buildOrbit(_ g: CALayer) {
         let n = words.count
-        let cx = area.width / 2, cy = u * 0.5, r = u * 0.34
+        let cx = area.width / 2, cy = u * 0.5, r = min(u * 0.34, area.width*0.36)
         let ringPath = CAShapeLayer()
         ringPath.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil)
         ringPath.fillColor = nil; ringPath.strokeColor = ink.withAlphaComponent(0.15).cgColor; ringPath.lineWidth = u * 0.004
@@ -1542,12 +1737,16 @@ final class LookScene {
         g.addSublayer(ring)
         let total = max(d[n], 0.5)
         var m = 0.0
-        let times = (0..<n).map { i -> NSNumber in m = min(max(m, i == 0 ? 0 : start(i) / total), 1); return NSNumber(value: m) }
-        let angles = (0..<n).map { -2 * Double.pi * Double($0) / Double(n) }
-        let wsize = u * (n <= 6 ? 0.07 : n <= 10 ? 0.055 : 0.04)
+        var times = (0..<n).map { i -> NSNumber in m = min(max(m, i == 0 ? 0 : start(i) / total), 1); return NSNumber(value: m) }
+        var angles = (0..<n).map { -2 * Double.pi * Double($0) / Double(n) }
+        // Hold the final orientation while the last note rings out.
+        times.append(1)
+        angles.append(angles[n-1])
+        let baseSize = u * (n <= 6 ? 0.07 : n <= 10 ? 0.055 : 0.04)
         for i in words.indices {
             let ang = Double.pi / 2 + 2 * Double.pi * Double(i) / Double(n)
             let pos = CGPoint(x: r * CGFloat(cos(ang)), y: r * CGFloat(sin(ang)))
+            let wsize = fit(words[i], baseSize, maxW: min(area.width*0.26, r*5/CGFloat(n)), weight: .bold)
             let dim = txt(words[i], wsize, ink.withAlphaComponent(0.35), weight: .bold)
             dim.l.position = pos; ring.addSublayer(dim.l)
             let lit = txt(words[i], wsize, ink, weight: .bold)
@@ -1556,8 +1755,9 @@ final class LookScene {
                 for l in [dim.l, lit.l] {
                     let a = CAKeyframeAnimation(keyPath: "transform.rotation.z")
                     a.values = angles.map { -$0 }; a.keyTimes = times; a.calculationMode = .linear
-                    a.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: n - 1)
+                    a.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: n)
                     a.duration = total; a.beginTime = born; a.fillMode = .backwards
+                    l.transform = CATransform3DMakeRotation(-CGFloat(angles[n-1]), 0, 0, 1)
                     l.add(a, forKey: "upright")
                 }
             }
@@ -1570,7 +1770,7 @@ final class LookScene {
         if lively && n > 1 {
             let a = CAKeyframeAnimation(keyPath: "transform.rotation.z")
             a.values = angles; a.keyTimes = times; a.calculationMode = .linear
-            a.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: n - 1)
+            a.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: n)
             a.duration = total; a.beginTime = born; a.fillMode = .backwards
             ring.add(a, forKey: "turn")
             ring.transform = CATransform3DMakeRotation(CGFloat(angles[n - 1]), 0, 0, 1)
@@ -1583,7 +1783,7 @@ final class LookScene {
         let f = flowFit(u * 0.17, maxW: area.width * 0.8, maxH: u * 0.78, weight: .black, lineK: 1.4, gapK: 0.4)
         let spots = flowSpots(f, centerX: area.width / 2, centerY: area.height / 2)
         for i in words.indices {
-            let col = cols[i % cols.count]
+            let col = lighter(cols[i % cols.count])
             let t = txt(words[i], f.size, col, weight: .black, outline: .white, outlineWidth: -7)
             t.l.shadowColor = NSColor.black.cgColor; t.l.shadowOpacity = 0.3; t.l.shadowRadius = f.size * 0.08; t.l.shadowOffset = CGSize(width: 0, height: -f.size * 0.05)
             place(t, spots[i].x, spots[i].y + CGFloat.random(in: -0.05...0.05) * f.size, in: g)
@@ -1607,7 +1807,6 @@ final class LookScene {
         mask.add(a, forKey: "wipe")
     }
 
-    /// Romanization and English translation of the line, in a small dark pill at the foot of every look (so it is never missing).
     private func panel(_ rect: CGRect, _ color: NSColor, radius: CGFloat, in parent: CALayer) -> CALayer {
         let l = CALayer()
         l.frame = rect; l.backgroundColor = color.cgColor; l.cornerRadius = radius
@@ -1616,21 +1815,36 @@ final class LookScene {
     }
 
     /// A polaroid dropped on the screen: the album colours as the photo, the line written on the white strip below.
-    private func buildPolaroid(_ g: CALayer) {
-        let cw = min(u * 0.78, area.width * 0.7), m = cw * 0.07, photoH = cover == nil ? 0 : cw * 0.8
+    private func buildPolaroid(_ g: CALayer, strip: Bool = false) {
+        let cw = min(u * (strip ? 1.14 : 0.70), area.width * 0.7), m = cw * 0.05, photoH = strip ? cw * 0.30 : cw * 0.75
         let f = flowFit(cw * 0.12, maxW: cw - 2 * m, maxH: cw * 0.34, weight: .bold, lineK: 1.15)
-        let capH = max(cw * 0.3, f.block + m * 1.4), ch = (photoH > 0 ? m : 0) + photoH + capH
+        let capH = max(cw * (strip ? 0.18 : 0.3), f.block + m * 1.4), ch = m + photoH + capH
         let card = CALayer()
         card.bounds = CGRect(x: 0, y: 0, width: cw, height: ch)
         card.position = CGPoint(x: area.width / 2, y: area.height / 2)
         card.backgroundColor = NSColor(white: 0.96, alpha: 1).cgColor; card.cornerRadius = cw * 0.015
         card.shadowColor = NSColor.black.cgColor; card.shadowOpacity = 0.5; card.shadowRadius = u * 0.03; card.shadowOffset = CGSize(width: 0, height: -u * 0.015)
-        card.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat.random(in: -0.07...0.07)))
+        card.setAffineTransform(CGAffineTransform(rotationAngle: reduce ? 0 : [0.042, -0.048, 0.027, -0.035][phraseIndex]))
         g.addSublayer(card)
-        if let cover {  // the song's own album art; with none, the card is just the caption
-            let photo = CALayer()
-            photo.frame = CGRect(x: m, y: ch - m - photoH, width: cw - 2 * m, height: photoH)
-            photo.contents = cover; photo.contentsGravity = .resizeAspectFill; photo.masksToBounds = true
+        let illustrations: [Look] = [.nocturne, .tide, .metro, .sakura]
+        if strip {
+            let side = (cw - 2.6*m)/3
+            for i in 0..<3 {
+                let photo = cover == nil ? albumArt(illustrations[(i+phraseIndex)%illustrations.count], size: CGSize(width: side, height: photoH)) : CALayer()
+                photo.frame = CGRect(x: m + CGFloat(i)*(side+m*0.3), y: ch-m-photoH, width: side, height: photoH)
+                if let cover {
+                    photo.contents = cover; photo.contentsGravity = .resizeAspectFill
+                    if i != 1 { photo.contentsRect = CGRect(x: i == 0 ? 0 : 0.45, y: i == 0 ? 0.1 : 0.38, width: 0.55, height: 0.55) }
+                }
+                photo.masksToBounds = true; card.addSublayer(photo)
+                if !quiet && !reduce { appear(photo, Double(i)*0.11) }
+            }
+        } else {
+            let rect = CGRect(x: m, y: ch - m - photoH, width: cw - 2 * m, height: photoH)
+            let photo = cover == nil ? albumArt(illustrations[phraseIndex], size: rect.size) : CALayer()
+            photo.frame = rect
+            if let cover { photo.contents = cover; photo.contentsGravity = .resizeAspectFill }
+            photo.masksToBounds = true
             card.addSublayer(photo)
         }
         let tape = panel(CGRect(x: cw * 0.36, y: ch - m * 0.55, width: cw * 0.28, height: m * 1.1), NSColor(white: 1, alpha: 0.55), radius: 1, in: card)
@@ -1642,7 +1856,7 @@ final class LookScene {
             place(t, spots[i].x, spots[i].y, in: card)
             appear(t.l, start(i))
         }
-        slide(card, "position.y", from: u * 0.3, at: 0, dur: 0.3)
+        if !quiet { slide(card, "position.y", from: u * 0.09, at: 0, dur: 0.44) }
     }
 
     /// A green motorway sign: white border, white capitals, lit up as each word is sung.
@@ -1840,34 +2054,124 @@ final class LookScene {
         slide(card, "position.y", from: u * 0.3, at: 0, dur: 0.28)
     }
 
-    private func buildCaptions(_ roman: String, _ trans: String, look: Look) {
-        guard let clip, !(roman.isEmpty && trans.isEmpty) else { return }
-        let box = CALayer()
-        let maxW = area.width * 0.84
-        var rows: [Txt] = []
-        if !roman.isEmpty {
-            rows.append(txt(roman, fit(roman, u * 0.04, maxW: maxW, weight: .semibold), (accent.blended(withFraction: 0.55, of: .white) ?? .white), weight: .semibold))
+    /// Measure both readings before placing anything. Keep them inside the lyric's
+    /// coordinate system so a cut, tilt, beat or exit carries the entire phrase.
+    private func readings(_ roman: String, _ trans: String) -> CALayer? {
+        guard !roman.isEmpty || !trans.isEmpty else { return nil }
+        let group = CALayer()
+        group.name = "readings"
+        let width = area.width * (mode == .wallpaper ? 0.55 : 0.78)
+        let unit = min(u, area.width * 0.8)
+        let tint = accent.blended(withFraction: 0.64, of: .white) ?? .white
+        var rows: [LyricText] = []
+        var measured: CGFloat = 0
+        var height: CGFloat = 0
+        for (value, primary) in [(roman, true), (trans, false)] where !value.isEmpty {
+            var size = unit * (primary ? 0.031 : 0.028)
+            let color = primary ? tint : NSColor.white.withAlphaComponent(0.88)
+            while true {
+                let face = font(size, primary ? .semibold : .medium, curLook == .film, curLook == .terminal)
+                let text = NSAttributedString(string: value, attributes: [.font: face, .foregroundColor: color, .kern: size * 0.018])
+                let h = ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                               options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + 2
+                if h > unit * 0.13 && size > 11 { size *= 0.9; continue }
+                let rowWidth = min(width, ceil(text.size().width) + 4)
+                measured = max(measured, rowWidth)
+                if !rows.isEmpty { height += unit * 0.006 }
+                height += h
+                let row = LyricText(text, box: CGRect(x: (width-rowWidth)/2, y: -height, width: rowWidth, height: h), align: .center, scale: scale)
+                row.shadowColor = NSColor.black.cgColor
+                row.shadowOffset = CGSize(width: 0, height: -1)
+                row.shadowOpacity = 0.92
+                row.shadowRadius = size * 0.14
+                rows.append(row)
+                break
+            }
         }
-        if !trans.isEmpty {
-            rows.append(txt(trans, fit(trans, u * 0.046, maxW: maxW, weight: .medium), NSColor.white.withAlphaComponent(0.94), weight: .medium))
+        group.bounds = CGRect(x: (width-measured)/2, y: -height, width: measured, height: height)
+        for (i, row) in rows.enumerated() {
+            group.addSublayer(row)
+            if quiet { continue }
+            let delay = 0.045 * Double(i + 1)
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 0; a.toValue = 1; a.duration = 0.26 / rate
+            a.beginTime = born + delay; a.fillMode = .backwards
+            row.add(a, forKey: "reading")
+            slide(row, "position.y", from: -unit * 0.018, at: delay, dur: 0.42)
         }
-        let w = (rows.map { $0.w }.max() ?? 0) + u * 0.07
-        let h = rows.reduce(0) { $0 + $1.h } + u * 0.035
-        box.bounds = CGRect(x: 0, y: 0, width: w, height: h)
-        if look.isCore {
-            box.shadowColor = NSColor.black.cgColor; box.shadowOpacity = 0.7; box.shadowRadius = u * 0.012; box.shadowOffset = CGSize(width: 0, height: -u * 0.004)
-        } else {
-            box.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
-            box.cornerRadius = min(h * 0.3, u * 0.04)
+        return group
+    }
+
+    private func compose(_ notes: CALayer?, in g: CALayer, clip: CALayer, insets: NSEdgeInsets) {
+        var text = CGRect.null
+        func collect(_ layer: CALayer) {
+            if layer.name == "ornament" {
+                text = text.union(layer.convert(layer.bounds, to: g))
+            } else if let t = layer as? LyricText {
+                let r = t.convert(t.bounds.insetBy(dx: t.room, dy: t.room), to: g)
+                if r.width.isFinite && r.height.isFinite { text = text.union(r) }
+            } else {
+                if layer.name == "pixelWord" { text = text.union(layer.convert(layer.bounds, to: g).union(g.bounds.insetBy(dx: 0, dy: u*0.04))) }
+                layer.sublayers?.forEach(collect)
+            }
         }
-        let base = look == .film ? u * 0.12 : look == .subtitle ? area.height + u * 0.01 : u * 0.025
-        box.position = CGPoint(x: area.width / 2, y: base + h / 2)
-        var y = h - u * 0.0175
-        for r in rows { r.l.position = CGPoint(x: w / 2, y: y - r.h / 2); box.addSublayer(r.l); y -= r.h }
-        clip.addSublayer(box)
-        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0; a.toValue = 1; a.duration = 0.25
-        box.add(a, forKey: "in")
-        caption = box
+        if lively && (curLook == .marquee || curLook == .karaoke) {
+            g.masksToBounds = true
+            text = g.bounds.insetBy(dx: 0, dy: u * 0.18)
+        } else { collect(g) }
+        if curLook == .polaroid || curLook == .contact, let card = g.sublayers?.first { text = text.union(card.frame) }
+        if curLook == .orbit {
+            let radius = min(u * 0.34, area.width*0.36) + u*0.05
+            text = text.union(CGRect(x: g.bounds.midX-radius, y: g.bounds.midY-radius, width: 2*radius, height: 2*radius))
+        }
+        if text.isNull { text = g.bounds }
+        var safe = clip.bounds.insetBy(dx: area.width * 0.035, dy: u * 0.065)
+        if mode == .takeover {
+            safe.origin.x += insets.left; safe.origin.y += insets.bottom
+            safe.size.width -= insets.left + insets.right; safe.size.height -= insets.top + insets.bottom
+        }
+        if mode == .wallpaper || curLook.stacks {
+            let compact = mode == .wallpaper
+            let width = safe.width * (compact ? 0.58 : 0.60)
+            let height = safe.height * (compact ? 0.43 : 0.92)
+            let anchor = curLook.stacks || reduce ? CGPoint(x: 0.5, y: 0.5) :
+                [CGPoint(x: 0.26, y: 0.76), CGPoint(x: 0.74, y: 0.56), CGPoint(x: 0.32, y: 0.25), CGPoint(x: 0.64, y: 0.72)][phraseIndex]
+            safe = CGRect(x: safe.minX + (safe.width-width)*anchor.x, y: safe.minY + (safe.height-height)*anchor.y,
+                          width: width, height: height)
+        }
+        // Scale only the artwork and original lettering. The supporting type stays
+        // at reading size even when the look uses oversized or rotated lettering.
+        if let playerFrame {
+            if mode == .takeover { safe.origin.y = insets.bottom + u*0.012 }
+            safe.size.height = max(1, playerFrame.minY - safe.minY - u*0.017)
+        } else if curLook.usesVideo && mode != .wallpaper {
+            let inset = max(0, u*0.115-safe.minY)
+            safe.origin.y += inset; safe.size.height -= inset
+        }
+        let gap = min(safe.height * 0.09, u * (playerFrame == nil ? 0.018 : 0.009))
+        let notesScale = notes.map { min(1, safe.width / $0.bounds.width, safe.height * 0.48 / $0.bounds.height) } ?? 1
+        let reserved = notes.map { $0.bounds.height * notesScale + gap } ?? 0
+        let frame = g.convert(text, to: clip)
+        let factor = min(1, safe.width / max(1, frame.width), (safe.height-reserved) / max(1, frame.height))
+        g.transform = CATransform3DScale(g.transform, factor, factor, 1)
+        if let push = g.animation(forKey: "push")?.copy() as? CABasicAnimation {
+            push.fromValue = factor
+            push.toValue = factor * (curLook == .film ? 1.05 : 1.12)
+            g.add(push, forKey: "push")
+        }
+        let r = g.convert(text, to: clip)
+        let centered = mode == .wallpaper || curLook.stacks || playerFrame != nil
+        let x = centered ? safe.midX : min(max(frame.midX, safe.minX + r.width/2), safe.maxX - r.width/2)
+        let y = centered ? safe.midY + reserved/2 : min(max(frame.midY, safe.minY + reserved + r.height/2), safe.maxY - r.height/2)
+        g.position.x += x - r.midX
+        g.position.y += y - r.midY
+        if let notes {
+            notes.transform = CATransform3DMakeScale(notesScale, notesScale, 1)
+            let half = notes.frame.width/2
+            notes.position = CGPoint(x: min(max(x, safe.minX+half), safe.maxX-half),
+                                     y: y - r.height/2 - gap - notes.frame.height/2)
+            clip.addSublayer(notes)
+        }
     }
 
     /// The words sit on a ribbon along a gentle wave whose height follows the music (see `audio`).
@@ -1915,8 +2219,19 @@ final class LookScene {
 
     /// Spectrum from the audio tap, 0...1 per band: drives the ribbon.
     func audio(_ levels: [CGFloat]) {
-        guard curLook == .ribbon, ribbon != nil, !reduce else { return }
-        updateRibbon(levels.isEmpty ? 0.1 : levels.reduce(0, +) / CGFloat(levels.count))
+        guard !reduce else { return }
+        if curLook == .equalizer && !levels.isEmpty {
+            for (index, bar) in spectrumBars.enumerated() {
+                if bar.animation(forKey: "strokeEnd") != nil { bar.removeAnimation(forKey: "strokeEnd") }
+                let band = index * levels.count / spectrumBars.count
+                let target = 0.1 + min(0.9, max(0, levels[band])*1.4)
+                bar.strokeEnd += (target-bar.strokeEnd) * (target > bar.strokeEnd ? 0.42 : 0.14)
+            }
+        }
+        guard curLook == .ribbon, ribbon != nil else { return }
+        let mean = levels.isEmpty ? 0.1 : levels.reduce(0, +) / CGFloat(levels.count)
+        ribbonEnergy += (mean-ribbonEnergy) * (mean > ribbonEnergy ? 0.32 : 0.12)
+        updateRibbon(ribbonEnergy)
     }
 
     /// An airport split-flap board: every character has its own tile that flips over to show the letter.
@@ -2093,6 +2408,7 @@ final class LookScene {
             guard !done(i) else { continue }
             let size = fit(words[i], u * 0.24, maxW: area.width * 0.86, weight: .heavy)
             let t = pixel(words[i].uppercased(), size, cols[i % cols.count])
+            t.l.name = "pixelWord"
             t.l.position = CGPoint(x: area.width / 2, y: area.height * 0.55)
             g.addSublayer(t.l); window(t.l, s, e, flicker: true)
         }
@@ -2108,20 +2424,32 @@ final class LookScene {
     /// Sung words become stars in a night sky and are joined by a drawn line, like a constellation.
     private func buildStars(_ g: CALayer) {
         let n = words.count
+        if n > 12 {
+            let f = flowFit(u*0.09, maxW: area.width*0.78, maxH: u*0.58, weight: .bold, lineK: 1.48)
+            let spots = flowSpots(f, centerX: area.width/2, centerY: u*0.56)
+            dimLit(g, f, spots, glow: accent)
+            for i in words.indices {
+                let r = f.size*0.054
+                let dot = panel(CGRect(x: spots[i].x-r, y: spots[i].y+f.size*0.62, width: r*2, height: r*2),
+                                lighter(accent), radius: r, in: g)
+                appear(dot, start(i))
+            }
+            return
+        }
         let heights: [CGFloat] = [0.66, 0.46, 0.72, 0.4, 0.62, 0.5]
         let pts = (0..<n).map { i -> CGPoint in
             let fx = n == 1 ? 0.5 : 0.12 + 0.76 * CGFloat(i) / CGFloat(n - 1)
-            return CGPoint(x: area.width * fx, y: u * (heights[i % 6] + CGFloat.random(in: -0.04...0.04)))
+            return CGPoint(x: area.width * fx, y: u * (heights[i % 6] + 0.025*sin(CGFloat(i+phraseIndex)*2.3)))
         }
         for i in words.indices {
             let s = start(i)
             if i > 0 {
                 let line = CAShapeLayer(), p = CGMutablePath()
                 p.move(to: pts[i - 1]); p.addLine(to: pts[i])
-                line.path = p; line.strokeColor = NSColor.white.withAlphaComponent(0.4).cgColor; line.lineWidth = u * 0.004; line.fillColor = nil
+                line.path = p; line.strokeColor = NSColor.white.withAlphaComponent(0.4).cgColor; line.lineWidth = u * 0.0018; line.fillColor = nil
                 g.addSublayer(line)
                 let a = CABasicAnimation(keyPath: "strokeEnd"); a.fromValue = 0; a.toValue = 1; a.duration = 0.5; a.beginTime = born + s; a.fillMode = .backwards
-                line.add(a, forKey: "draw")
+                if !reduce { line.add(a, forKey: "draw") }
             }
             let star = CAGradientLayer()
             star.type = .radial; star.startPoint = CGPoint(x: 0.5, y: 0.5); star.endPoint = CGPoint(x: 1, y: 1)
@@ -2130,7 +2458,7 @@ final class LookScene {
             star.bounds = CGRect(x: 0, y: 0, width: u * 0.1, height: u * 0.1); star.position = pts[i]
             g.addSublayer(star); appear(star, s)
             spring(star, "transform.scale", from: 0.2, to: 1, at: s, damping: 12, stiffness: 160)
-            let t = txt(words[i], fit(words[i], u * 0.06, maxW: area.width * 0.2, weight: .medium), NSColor.white.withAlphaComponent(0.9), weight: .medium)
+            let t = txt(words[i], fit(words[i], u * 0.06, maxW: area.width * min(0.2, 1.32/CGFloat(n)), weight: .medium), NSColor.white.withAlphaComponent(0.9), weight: .medium)
             place(t, pts[i].x, pts[i].y + (i % 2 == 0 ? -1 : 1) * u * 0.09, in: g); appear(t.l, s)
         }
     }
@@ -2158,7 +2486,7 @@ final class LookScene {
         let spots = flowSpots(f, centerX: area.width / 2, centerY: area.height * 0.55)
         let cols = palette + popBase
         for i in words.indices {
-            let col = cols[i % cols.count]
+            let col = lighter(cols[i % cols.count])
             let t = txt(words[i], f.size, .white, weight: .bold)
             t.l.shadowColor = col.cgColor; t.l.shadowOpacity = 0.7; t.l.shadowRadius = f.size * 0.25; t.l.shadowOffset = .zero
             if !reduce && !done(i) {
@@ -2325,7 +2653,7 @@ final class LookScene {
             while z == zone { z = Int.random(in: 0..<4) == 0 ? 0 : Int.random(in: 1..<Self.zones.count) }
             zone = z
             let sign: CGFloat = Bool.random() ? 1 : -1
-            let kinds: [(Int, CGFloat)] = [(0, 0), (1, CGFloat.random(in: 0.045...0.1) * sign), (1, CGFloat.random(in: 0.045...0.1) * sign), (2, 0.2 * sign), (3, 0.22 * sign)]
+            let kinds: [(Int, CGFloat)] = [(0, 0), (1, CGFloat.random(in: 0.045...0.1) * sign), (1, CGFloat.random(in: 0.045...0.1) * sign)]  // tilts only: slants and squashes made the type look stretched
             warp = warped ? kinds.randomElement()! : (0, 0)
             if let f = ProcessInfo.processInfo.environment["HUSS_WARP"].flatMap({ Int($0) }), warped { warp = (f, f == 1 ? 0.08 : f == 2 ? 0.2 : f == 3 ? 0.22 : 0) }  // test hook: force a warp kind
         }
@@ -2471,8 +2799,8 @@ final class LookScene {
     /// own bottom edge instead; `stretch`: rows centred, each word swells a little as it is sung.
     private func buildBillboard(_ g: CALayer, rise: Bool = false, stretch: Bool = false, ramp: Bool = false, prism: Bool = false) {
         let n = words.joined(separator: " ").utf16.count
-        let f = flowFit(u * (n <= 12 ? 0.34 : n <= 26 ? 0.26 : n <= 44 ? 0.2 : 0.155), maxW: area.width * 0.86, maxH: u * 0.74, lineK: 0.98, gapK: 0.2)
-        let spots = flowSpots(f, centerX: stretch ? area.width / 2 : nil, centerY: area.height * 0.56)
+        let f = flowFit(u * (n <= 12 ? 0.23 : n <= 26 ? 0.185 : n <= 44 ? 0.155 : 0.13), maxW: area.width * 0.86, maxH: u * 0.74, lineK: 1.12, gapK: 0.2)
+        let spots = flowSpots(f, centerX: stretch || mode == .wallpaper ? area.width / 2 : nil, centerY: area.height * 0.56)
         let key = keyWord()
         let last = max(words.count - 1, 1)
         for i in words.indices {  // prism: the colour runs across the line, from the song's first tone to its second
@@ -2490,7 +2818,9 @@ final class LookScene {
         let n = words.joined(separator: " ").utf16.count
         let key = keyWord()
         var base = u * (n <= 12 ? 0.21 : n <= 26 ? 0.155 : n <= 44 ? 0.12 : 0.095)
-        let k = words.indices.map { $0 == key ? CGFloat(1.75) : CGFloat.random(in: 0.82...1.15) }
+        // Keep the same composition if a timing correction rebuilds this phrase.
+        func variation(_ i: Int) -> CGFloat { sin(CGFloat(i*13+phraseIndex*7)*1.37) }
+        let k = words.indices.map { $0 == key ? CGFloat(1.48) : 1 + 0.13*variation($0) }
         var rows: [[Int]] = [[]], rowW: [CGFloat] = [0], rowH: [CGFloat] = [], widths: [CGFloat] = [], block: CGFloat = 0
         for _ in 0..<6 {
             widths = words.indices.map { measure(words[$0], base * k[$0]) }
@@ -2501,7 +2831,7 @@ final class LookScene {
                 rowW[rowW.count - 1] += (rows[rows.count - 1].isEmpty ? 0 : gap) + widths[i]
                 rows[rows.count - 1].append(i)
             }
-            rowH = rows.map { r in r.map { base * k[$0] }.max() ?? base }
+            rowH = rows.map { r in r.map { base * 1.16 * k[$0] }.max() ?? base }
             block = rowH.reduce(0, +)
             if block <= u * 0.74 { break }
             base *= 0.84
@@ -2509,14 +2839,14 @@ final class LookScene {
         var y = area.height * 0.56 + block / 2
         for (r, row) in rows.enumerated() {
             y -= rowH[r] / 2
-            var x = (area.width - rowW[r]) / 2 + CGFloat.random(in: -0.04...0.04) * area.width
+            var x = (area.width - rowW[r]) / 2 + 0.035*variation(r) * area.width
             x = min(max(x, area.width * 0.04), max(area.width * 0.96 - rowW[r], area.width * 0.04))
             for i in row {
-                let p = CGPoint(x: x + widths[i] / 2, y: y + CGFloat.random(in: -0.1...0.1) * rowH[r])
-                let w = sungWord(g, i, size: base * k[i], at: p, tilt: CGFloat.random(in: -0.07...0.07), key: i == key, dim: drop ? 0 : 0.2, pop: !drop)
+                let p = CGPoint(x: x + widths[i] / 2, y: y + 0.055*variation(i) * rowH[r])
+                let w = sungWord(g, i, size: base * k[i], at: p, tilt: 0.045*variation(i+2), key: i == key, dim: drop ? 0 : 0.2, pop: !drop)
                 if drop && !done(i) {  // `drop`: hidden until sung, then falls in and bounces
                     appear(w, start(i))
-                    spring(w, "position.y", from: Double(u * 0.5), to: 0, at: start(i), additive: true, damping: 10, stiffness: 160)
+                    spring(w, "position.y", from: Double(u * 0.21), to: 0, at: start(i), additive: true, damping: 17, stiffness: 185)
                 }
                 x += widths[i] + base * 0.24
             }
@@ -2633,6 +2963,207 @@ final class LookScene {
         } else { l.contents = ctx.makeImage() }
         l.contentsGravity = .resize; l.magnificationFilter = .linear; l.opacity = alpha
         return l
+    }
+
+    // MARK: Album scenes
+
+    /// The large art is retained across lines. Only a few paths drift on the compositor.
+    private var illustration: AlbumIllustrations {
+        AlbumIllustrations(color: accent, second: accent2, scale: scale, still: reduce, cover: cover)
+    }
+
+    private func albumArt(_ look: Look, size: CGSize) -> CALayer {
+        let w = size.width, h = size.height
+        let art = mesh(alpha: 1, dark: 0.62)
+        art.bounds = CGRect(origin: .zero, size: size)
+        art.masksToBounds = true
+        let pearl = accent.blended(withFraction: 0.58, of: .white) ?? .white
+        func drift(_ layer: CALayer, _ dx: CGFloat, _ duration: Double) {
+            guard !reduce else { return }
+            let a = CABasicAnimation(keyPath: "position.x")
+            a.isAdditive = true; a.fromValue = 0; a.toValue = dx
+            a.duration = duration; a.autoreverses = true; a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(a, forKey: "drift")
+        }
+        for (i, color) in [accent, accent2].enumerated() {
+            let light = CAGradientLayer()
+            light.frame = CGRect(x: i == 0 ? -0.49*w : 0.25*w, y: i == 0 ? 0.04*h : -0.65*h, width: 1.2*w, height: 1.45*h)
+            light.type = .radial; light.startPoint = CGPoint(x: 0.5, y: 0.5); light.endPoint = CGPoint(x: 1, y: 1)
+            light.colors = [color.withAlphaComponent(0.44).cgColor, color.withAlphaComponent(0).cgColor]
+            art.addSublayer(light)
+            drift(light, i == 0 ? 0.12*w : -0.12*w, 12 + Double(i)*4)
+        }
+        if look == .nocturne {
+            let moon = CALayer()
+            moon.frame = CGRect(x: 0.72*w, y: 0.69*h, width: h*0.115, height: h*0.115)
+            moon.cornerRadius = h*0.0575; moon.backgroundColor = pearl.cgColor
+            moon.shadowColor = pearl.cgColor; moon.shadowOpacity = 0.75; moon.shadowRadius = h*0.07
+            art.addSublayer(moon)
+            for i in 0..<36 {
+                let x = CGFloat((i*37+11)%101)/101, y = CGFloat((i*i*7+13)%47)/100 + 0.5
+                let r = h * (i%5 == 0 ? 0.002 : 0.001)
+                let star = panel(CGRect(x: w*x, y: h*y, width: 2*r, height: 2*r),
+                                 pearl.withAlphaComponent(i%5 == 0 ? 0.8 : 0.38), radius: r, in: art)
+                if i%5 == 0 { drift(star, w*0.012, 10 + Double(i%8)) }
+            }
+        }
+        if look == .nocturne || look == .tide {
+            let hills = look == .nocturne
+            for i in 0..<(hills ? 4 : 12) {
+                let p = CGMutablePath()
+                let y = h * (hills ? 0.29 - CGFloat(i)*0.065 : 0.12 + CGFloat(i)*0.013)
+                p.move(to: CGPoint(x: -w*0.2, y: y))
+                for j in 1...100 {
+                    let t = CGFloat(j)/100
+                    let a = (t*9 + CGFloat(i)*1.6)
+                    let dy = sin(a)*0.048 + sin(a*2.3)*0.021 + (hills ? sin(a*7)*0.007 + sin(a*19)*0.003 : 0)
+                    p.addLine(to: CGPoint(x: (t*1.4-0.2)*w, y: y + h*dy))
+                }
+                let path = CAShapeLayer()
+                path.frame = art.bounds; path.contentsScale = scale
+                if hills {
+                    p.addLine(to: CGPoint(x: w*1.2, y: -h*0.15)); p.addLine(to: CGPoint(x: -w*0.2, y: -h*0.15)); p.closeSubpath()
+                    path.fillColor = (accent2.blended(withFraction: 0.62 + CGFloat(i)*0.105, of: .black) ?? .black).cgColor
+                    path.opacity = 0.88
+                } else {
+                    path.fillColor = nil; path.lineWidth = max(0.65, h*0.001)
+                    path.strokeColor = pearl.withAlphaComponent(0.11 + CGFloat(i%4)*0.045).cgColor
+                }
+                path.path = p; art.addSublayer(path)
+                drift(path, w * (i%2 == 0 ? 0.045 : -0.045), 10 + Double(i))
+            }
+        }
+        illustration.scenery(look, on: art)
+        if look == .equalizer {
+            spectrumBars = (art.sublayers ?? []).compactMap { $0.name == "spectrumBar" ? $0 as? CAShapeLayer : nil }
+        }
+        return art
+    }
+
+    /// Vary the point of focus across phrases. Keep the same anchor on a clock correction.
+    private var phraseIndex = 0
+    private func buildAlbumLine(_ g: CALayer, _ look: Look, _ tokens: [(text: String, space: Bool, at: Int)]) {
+        let w = area.width, compact = mode == .wallpaper
+        let serif = [.nocturne, .sakura, .eclipse].contains(look)
+        let weight: NSFont.Weight = serif ? .medium : [.cadence, .equalizer].contains(look) ? .heavy : .semibold
+        let unit = min(u, w*0.78)
+        let size = unit * (compact ? 0.078 : look == .cadence ? 0.148 : 0.111)
+        let f = flowFit(size, maxW: w * (compact ? 0.51 : look == .vinyl ? 0.56 : 0.71), maxH: u * (compact ? 0.25 : 0.43),
+                        weight: weight, lineK: 1.24, serif: serif, gapK: 0.23, spaces: tokens.map { $0.space })
+        let offset = !compact && (look == .vinyl || look == .eclipse)
+        let anchors: [CGFloat] = offset ? [0.35, 0.40, 0.33, 0.43] : [0.38, 0.60, 0.44, 0.55]
+        let x = reduce ? w*(offset ? 0.38 : 0.5) : w * anchors[phraseIndex]
+        let y = reduce ? u*0.56 : u * [0.62, 0.47, 0.42, 0.66][phraseIndex % 4]
+        let key = keyWord() ?? words.count / 2
+        let pearl = accent.blended(withFraction: 0.52, of: .white) ?? .white
+        let kinetic = [.cadence, .metro, .equalizer].contains(look) && rate >= 1
+        for (r, row) in f.rows.enumerated() {
+            let width = f.rowW[r]
+            var left = x - width/2
+            for i in row {
+                if i != row.first && tokens[i].space { left += f.gap }
+                let phase = CGFloat(i) / CGFloat(max(words.count-1, 1))
+                let wave: CGFloat
+                switch look {
+                case .tide: wave = sin(phase * 2 * .pi) * f.size * 0.10
+                case .eclipse: wave = sin(phase * .pi) * f.size * 0.14
+                default: wave = 0
+                }
+                let point = CGPoint(x: left + f.widths[i]/2, y: y + f.block/2 - (CGFloat(r)+0.5)*f.lineH + wave)
+                left += f.widths[i]
+                let word = CALayer()
+                word.position = point
+                let bright = i == key ? pearl : NSColor.white
+                for lit in [false, true] {
+                    let t = txt(words[i], f.size, lit ? bright : bright.withAlphaComponent(compact ? 0.65 : 0.45), weight: weight, serif: serif)
+                    t.l.position = .zero
+                    t.l.shadowColor = NSColor.black.cgColor; t.l.shadowOpacity = compact ? 0.86 : 0.45
+                    t.l.shadowRadius = f.size * 0.065; t.l.shadowOffset = CGSize(width: 0, height: -1)
+                    word.addSublayer(t.l)
+                    if lit && !done(i) {
+                        if LyricStage.sweep && !reduce { wipe(t.l, at: start(i), dur: spoken(i, chars: words[i].count)) }
+                        else { appear(t.l, start(i)) }
+                    }
+                }
+                g.addSublayer(word)
+                guard !quiet && !reduce else { continue }
+                let delay = Double(phase)*0.14
+                if look == .sakura || look == .fireflies {
+                    let a = CAKeyframeAnimation(keyPath: "position")
+                    let dy = f.size * (look == .sakura ? 0.32 : -0.26)
+                    a.values = [NSValue(point: CGPoint(x: -dy*0.47, y: dy)), NSValue(point: CGPoint(x: dy*0.11, y: dy*0.32)), NSValue(point: .zero)]
+                    a.isAdditive = true; a.calculationMode = .cubic; a.fillMode = .backwards
+                    a.beginTime = born + delay; a.duration = 0.53 / rate
+                    word.add(a, forKey: "float")
+                } else if look == .hush || look == .eclipse {
+                    let a = CABasicAnimation(keyPath: "transform.scale")
+                    a.fromValue = 0.955; a.toValue = 1; a.duration = 0.55
+                    a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    word.add(a, forKey: "settle")
+                } else {
+                    slide(word, kinetic ? "position.x" : "position.y", from: kinetic ? (r%2 == 0 ? -1 : 1)*f.size*0.68 : -f.size*0.38,
+                          at: delay, dur: kinetic ? 0.26 : 0.52)
+                }
+                if !done(i) && [.vinyl, .metro, .equalizer].contains(look) {
+                    let a = CAKeyframeAnimation(keyPath: look == .metro ? "position.x" : "transform.scale")
+                    a.isAdditive = look == .metro
+                    if look == .metro { a.values = [-f.size*0.10, 0, 0] }
+                    else { a.values = [1, look == .vinyl ? 1.045 : 1.09, 1] }
+                    a.keyTimes = [0, 0.35, 1]; a.duration = min(0.65, max(0.2, end(i)-start(i)))
+                    a.beginTime = born + start(i); a.calculationMode = .cubic
+                    word.add(a, forKey: "accent")
+                }
+                if !done(i) && (look == .cadence || look == .tide) {
+                    let lift = CAKeyframeAnimation(keyPath: "position.y")
+                    lift.isAdditive = true; lift.values = [0, f.size*(kinetic ? 0.15 : 0.06), 0]
+                    lift.keyTimes = [0, 0.36, 1]; lift.calculationMode = .cubic
+                    lift.beginTime = born + start(i); lift.duration = min(0.75, max(0.28, end(i)-start(i)))
+                    word.add(lift, forKey: "lift")
+                }
+            }
+        }
+        // A small drawn motif stays with the phrase even on a transparent desktop.
+        let path = CGMutablePath()
+        let radius = f.size * 0.14
+        let top = y + f.block/2 + radius*1.9
+        if ![.hush, .nocturne, .tide, .cadence].contains(look) {
+            illustration.ornament(look, in: g, center: CGPoint(x: x, y: top), radius: radius*1.32,
+                                  starts: words.indices.map(start), born: born)
+            return
+        }
+        for j in 0..<8 {
+            let theta = CGFloat(j) * .pi / 4
+            let length = j%2 == 0 ? radius : radius*0.27
+            let p = CGPoint(x: x + cos(theta)*length, y: top + sin(theta)*length)
+            if j == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        if look == .tide || look == .cadence {
+            for side: CGFloat in [-1, 1] {
+                let flourish = CGMutablePath()
+                flourish.move(to: CGPoint(x: x + side*radius*2, y: top))
+                let reach = min(f.size*1.25, w*0.14)
+                flourish.addCurve(to: CGPoint(x: x + side*reach, y: top),
+                                  control1: CGPoint(x: x + side*reach*0.55, y: top + radius*0.65),
+                                  control2: CGPoint(x: x + side*reach*0.75, y: top - radius*0.65))
+                let stroke = CAShapeLayer()
+                stroke.frame = g.bounds; stroke.path = flourish; stroke.fillColor = nil
+                stroke.strokeColor = pearl.withAlphaComponent(0.72).cgColor
+                stroke.lineWidth = max(1, f.size*0.015); stroke.lineCap = .round; stroke.contentsScale = scale
+                g.addSublayer(stroke)
+                if !reduce && !quiet {
+                    let a = CABasicAnimation(keyPath: "strokeEnd")
+                    a.fromValue = 0; a.toValue = 1; a.duration = 0.6 / rate
+                    a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    stroke.add(a, forKey: "draw")
+                }
+            }
+        }
+        let glint = CAShapeLayer()
+        glint.frame = g.bounds; glint.path = path; glint.fillColor = pearl.cgColor; glint.contentsScale = scale
+        g.addSublayer(glint)
+        if !quiet { slide(glint, "position.y", from: -radius*2, at: 0, dur: 0.64) }
     }
 
     // MARK: marked page and highlight edit

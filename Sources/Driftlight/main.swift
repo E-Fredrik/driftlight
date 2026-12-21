@@ -92,6 +92,7 @@ final class WallpaperWindow: NSWindow {
         root.addSubview(pv)
         stage.frame = root.bounds; stage.autoresizingMask = [.width, .height]
         root.addSubview(stage)
+        stage.scene.desktop = self
         orderFront(nil)
     }
 
@@ -248,39 +249,55 @@ final class LyricStage: NSView {
     let scene = LookScene()
     private var lineHistory: [String] = [], histTitle = ""
     /// What changes the look: with several screens it is shared, so they all show the same look and accent.
-    final class LookDirector { var look = Look.classic, left = 0, lastCur = "", accent: NSColor?, bag: [Look] = [] }
+    final class LookDirector { var look = Look.classic, left = 0, lastCur = "", song = "", videoTurn = 0, accent: NSColor?, bag: [Look] = [] }
     static let sharedDirector = LookDirector()
     private let ownDirector = LookDirector()
     static var syncScreens = true
     static var calm = true  // looks use gentle motion: no zoom, beat pulses, flicker or spins
     private var director: LookDirector { Self.syncScreens ? Self.sharedDirector : ownDirector }
+    func resetLocalRotation() { ownDirector.song = ""; ownDirector.left = 0; ownDirector.bag = [] }
     private var sungForce: CGFloat = 1  // extra hit for a shout line
 
     /// Looks that fit the music right now. Tempo says how fast it is, the level against the song's own average says whether
     /// this is a quiet verse or a loud chorus, and where the energy sits (bass or treble) says dark or bright.
-    private func pool() -> [Look] {
+    private func pool(_ tempo: Tempo) -> [Look] {
         let quiet = everLoud && (loud < 0.1 || (avgLoud > 0.05 && loud < avgLoud * 0.55))
         let loudPart = avgLoud > 0.05 && loud > avgLoud * 1.25
-        let calmLooks: [Look] = [.arc, .marker, .classic, .prism, .solo, .rise, .subtitle, .page, .terminal, .depth, .neon, .film, .glass, .fog, .letter, .stars, .bubbles, .aurora, .ink, .sheet, .chalk, .papercut]
+        let calmLooks: [Look] = [.sakura, .fireflies, .eclipse, .vinyl, .nocturne, .tide, .hush, .contact, .polaroid, .arc, .marker, .classic, .prism, .solo, .rise, .subtitle, .page, .terminal, .depth, .neon, .film, .glass, .fog, .letter, .stars, .bubbles, .aurora, .ink, .sheet, .chalk, .papercut]
         if quiet { return calmLooks }
-        switch Self.tempo {
+        switch tempo {
         case .chill: return calmLooks + [.billboard, .karaoke, .cutout, .flow, .frame, .poster, .orbit, .ribbon, .marquee, .rhyme, .tunnel, .neonsign]
-        case .mid: return [.classic, .marker, .prism, .cuts, .arc, .billboard, .collage, .solo, .rise, .stretch, .drop, .ramp, .warp, .comic, .letters, .karaoke, .cutout, .tiles, .pop, .flow, .poster, .sticker, .glass, .orbit, .ribbon, .flap, .arcade, .lava, .neonsign, .sheet, .frame, .echo, .rhyme, .marquee, .neon, .depth, .tunnel, .film, .stars, .ink]
-        case .hype: return loudPart ? [.cuts, .prism, .solo, .collage, .drop, .stretch, .ramp, .warp, .billboard, .classic, .pop, .echo, .tunnel, .tiles, .letters, .frame, .comic, .sticker, .poster, .arcade, .flap, .ribbon, .lava] : [.cuts, .collage, .solo, .drop, .stretch, .ramp, .warp, .billboard, .rise, .classic, .arc, .pop, .letters, .karaoke, .cutout, .comic, .flow, .sticker, .poster, .orbit, .arcade, .flap, .ribbon, .lava, .neonsign, .papercut]
+        case .mid: return [.metro, .vinyl, .fireflies, .equalizer, .tide, .hush, .contact, .cadence, .classic, .marker, .prism, .cuts, .arc, .billboard, .collage, .solo, .rise, .stretch, .drop, .ramp, .warp, .comic, .letters, .karaoke, .cutout, .tiles, .pop, .flow, .poster, .sticker, .glass, .orbit, .ribbon, .flap, .arcade, .lava, .neonsign, .sheet, .frame, .echo, .rhyme, .marquee, .neon, .depth, .tunnel, .film, .stars, .ink]
+        case .hype: return loudPart ? [.equalizer, .metro, .cadence, .cuts, .prism, .solo, .collage, .drop, .stretch, .ramp, .warp, .billboard, .classic, .pop, .echo, .tunnel, .tiles, .letters, .frame, .comic, .sticker, .poster, .arcade, .flap, .ribbon, .lava] : [.metro, .vinyl, .equalizer, .cadence, .contact, .cuts, .collage, .solo, .drop, .stretch, .ramp, .warp, .billboard, .rise, .classic, .arc, .pop, .letters, .karaoke, .cutout, .comic, .flow, .sticker, .poster, .orbit, .arcade, .flap, .ribbon, .lava, .neonsign, .papercut]
         }
     }
 
     /// Auto puts every look in a shuffled bag and takes them in turn, so all of them come round; the music's mood only
     /// decides which of the looks still in the bag goes next.
-    private func nextLook(_ dir: LookDirector, reel: Bool) -> Look {
+    private func nextLook(_ dir: LookDirector, reel: Bool, tempo: Tempo) -> Look {
         let off = Set(UserDefaults.standard.stringArray(forKey: "autoOff") ?? [])
         var allowed = Look.allCases.filter { !off.contains($0.rawValue) }
         if allowed.isEmpty { allowed = Look.allCases }  // every box unticked: play them all rather than none
+        let available = VideoLibrary.shared.url != nil
+        let videoLooks = allowed.filter { $0.usesVideo }
+        if available && !videoLooks.isEmpty {
+            let choose = dir.videoTurn % 3 == 0
+            dir.videoTurn += 1
+            if choose {
+                let preferred: Look = tempo == .hype ? .videoPop : tempo == .chill ? .film : .videoFocus
+                let candidates = videoLooks.filter { $0 != dir.look }
+                return candidates.contains(preferred) ? preferred : candidates.randomElement() ?? videoLooks[0]
+            }
+        }
+        if !available {
+            let alternatives = allowed.filter { !$0.usesVideo || $0 == .film }
+            if !alternatives.isEmpty { allowed = alternatives }
+        }
         dir.bag.removeAll { !allowed.contains($0) }
         if dir.bag.isEmpty { dir.bag = allowed.shuffled() }
-        let fits = pool()
+        let fits = pool(tempo)
         let usable = dir.bag.filter { $0 != dir.look && !(reel && $0 == .classic) }
-        let pick = usable.first(where: { fits.contains($0) }) ?? usable.first ?? .classic
+        let pick = usable.first(where: { fits.contains($0) }) ?? usable.first ?? dir.bag[0]
         dir.bag.removeAll { $0 == pick }
         return pick
     }
@@ -298,21 +315,42 @@ final class LyricStage: NSView {
     }
 
     /// The look for this line: the menu's choice, or in auto mode one that changes every 3-5 lines and fits the music.
-    private func pickLook(_ cur: String) -> Look {
+    private func pickLook(_ cur: String, tempo: Tempo) -> Look {
         let reel = Self.lookChoice == "reel"  // fast cuts: a new look every 1-2 lines
-        if Self.lookChoice != "auto" && !reel { return Look(rawValue: Self.lookChoice) ?? .classic }
+        let dedicated = Self.lookChoice == "musicVideo" && VideoLibrary.shared.url != nil  // a video look with no video is a black screen
+        if Self.lookChoice != "auto" && !reel && !dedicated {
+            let chosen = Look(rawValue: Self.lookChoice) ?? .classic
+            return chosen.usesVideo && VideoLibrary.shared.url == nil ? .classic : chosen
+        }
         let dir = director
+        let identity = (VideoLibrary.shared.song?.id ?? Self.title) + "|" + Self.lookChoice + "|" + (VideoLibrary.shared.url?.absoluteString ?? "")
+        if dir.song != identity {
+            dir.song = identity; dir.lastCur = ""; dir.left = 0; dir.accent = nil; dir.videoTurn = 0
+            if dedicated { dir.look = .film }
+            else if VideoLibrary.shared.url != nil {
+                dir.look = nextLook(dir, reel: reel, tempo: tempo)
+                dir.left = 5
+            } else { dir.look = .classic }
+        }
         if cur.isEmpty { return dir.look }
         if cur != dir.lastCur {
             dir.lastCur = cur
-            dir.accent = tinted(Self.palette.randomElement() ?? Self.accents.randomElement()!)
             dir.left -= 1
             if dir.left <= 0 {
-                dir.look = nextLook(dir, reel: reel)
-                dir.left = reel || Self.tempo == .hype ? Int.random(in: 1...2) : Self.tempo == .chill ? Int.random(in: 4...6) : Int.random(in: 3...4)
+                if dedicated {
+                    let order: [Look]
+                    if Self.backdrop != .card && VideoLibrary.shared.nativeSource != nil {
+                        order = tempo == .hype ? [.videoPop, .cadence, .videoFocus, .prism, .film] : [.film, .hush, .videoFocus, .tide, .videoPop]
+                    } else {
+                        order = tempo == .hype ? [.videoPop, .videoFocus, .film] : [.film, .videoFocus, .videoPop]
+                    }
+                    dir.look = order[dir.videoTurn % order.count]; dir.videoTurn += 1
+                } else { dir.look = nextLook(dir, reel: reel, tempo: tempo) }
+                dir.accent = tinted(Self.palette.first ?? Self.accents.randomElement()!)
+                dir.left = dir.look.usesVideo ? 6 : dir.look.stacks ? 5 : reel ? 2 : tempo == .hype ? 3 : tempo == .chill ? 6 : 4
             }
         }
-        return Self.isShout(cur) ? .classic : dir.look  // shouts keep their own slam
+        return dir.look
     }
 
     private func noteHistory(_ cur: String) {
@@ -365,7 +403,7 @@ final class LyricStage: NSView {
                     hide.fromValue = 0; hide.toValue = 0; hide.duration = max(at, 0.001); hide.beginTime = sungNow
                     l.add(hide, forKey: "reveal")
                     let tilt: CGFloat = i % 2 == 0 ? 1 : -1
-                    for (key, from) in [("transform.scale", 1.1 * Self.punch * sungForce), ("transform.rotation.z", 0.2 * tilt * Self.punch), ("position.y", -26 * sungK)] {
+                    for (key, from) in [("transform.scale", 0.24 * Self.punch * sungForce), ("transform.rotation.z", 0.085 * tilt * Self.punch), ("position.y", -26 * sungK)] {
                         let a = CASpringAnimation(keyPath: key)
                         a.fromValue = from; a.toValue = 0; a.isAdditive = true
                         a.mass = 1; a.stiffness = 520; a.damping = 20; a.duration = a.settlingDuration
@@ -444,6 +482,7 @@ final class LyricStage: NSView {
 
     enum Tempo { case chill, mid, hype }
     static var tempo = Tempo.mid
+    static var automaticTempo = true
     private var bag: [Int] = []  // hype transitions not used yet, so none repeats until all have played
     private var beats = 0
     private var wave: CAShapeLayer?  // one per lyric line: it fades in and out with the line instead of travelling
@@ -626,14 +665,31 @@ final class LyricStage: NSView {
     private var safeInsets: NSEdgeInsets {
         guard let s = window?.screen else { return NSEdgeInsets() }
         let v = s.visibleFrame, f = s.frame
-        return NSEdgeInsets(top: f.maxY - v.maxY, left: v.minX - f.minX, bottom: v.minY - f.minY, right: f.maxX - v.maxX)
+        let safe = s.safeAreaInsets
+        return NSEdgeInsets(top: max(safe.top, f.maxY - v.maxY), left: max(safe.left, v.minX - f.minX),
+                            bottom: max(safe.bottom, v.minY - f.minY), right: max(safe.right, f.maxX - v.maxX))
+    }
+
+    /// Use median onset spacing to ignore the pause after a sustained final word.
+    static func delivery(_ delays: [Double], tempo: Tempo) -> Tempo {
+        guard delays.count >= 4 else { return tempo }
+        let intervals = zip(delays, delays.dropFirst()).dropLast().map { $1 - $0 }.filter { $0 > 0.03 && $0.isFinite }.sorted()
+        guard intervals.count >= 2 else { return tempo }
+        let gap = intervals[intervals.count / 2]
+        if gap > 0.56 { return .chill }
+        if gap < 0.22 { return .hype }
+        return tempo
     }
 
     func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") {
         guard let host = layer else { return }
         let born = CACurrentMediaTime()  // `delays` were measured just before this call; build time must not delay the fill
         noteHistory(cur)
-        let look = pickLook(cur)
+        let tempo = Self.automaticTempo ? Self.delivery(delays, tempo: Self.tempo) : Self.tempo
+        let look = pickLook(cur, tempo: tempo)
+        let accent = (Self.lookChoice == "auto" || Self.lookChoice == "reel" ? director.accent : nil)
+            ?? tinted(Self.palette.first ?? Self.accents[Self.title.utf8.count % Self.accents.count])
+        let next = roman.isEmpty && trans.isEmpty ? next : ""
         if look != .classic {  // a whole-scene look draws this line; the classic layers just leave
             if let old = current {
                 current = nil
@@ -645,33 +701,33 @@ final class LyricStage: NSView {
             }
             fadeOutWave()
             scene.show(look, LookContext(size: bounds.size, insets: safeInsets, scale: window?.backingScaleFactor ?? 2, mode: Self.backdrop,
-                                         accent: director.accent ?? tinted(Self.palette.randomElement() ?? Self.accents.randomElement()!), palette: Self.palette,
+                                         accent: accent, palette: Self.palette,
                                          reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, history: Array(lineHistory.dropLast()), cover: Self.cover,
-                                         speed: Self.tempo == .hype ? Double(min(max(Self.punch, 1.1), 1.3)) : Self.tempo == .chill ? 0.8 : 1.0,
-                                         beat: Self.tempo == .hype ? 0.03 : Self.tempo == .chill ? 0.008 : 0.018, calm: Self.calm, edit: Self.tempo == .hype, cut: Self.lookChoice == "reel"),
+                                         speed: tempo == .hype ? Double(min(max(Self.punch, 1.1), 1.3)) : tempo == .chill ? 0.8 : 1.0,
+                                         beat: tempo == .hype ? 0.03 : tempo == .chill ? 0.008 : 0.018, calm: Self.calm || tempo == .chill, edit: tempo == .hype, videoBackdrop: Self.lookChoice == "musicVideo", cut: Self.lookChoice == "reel"),
                        cur, next, delays, roman: roman, trans: trans, born: born)
             return
         }
-        scene.hide()
+        scene.classicBackdrop(size: bounds.size, mode: Self.backdrop, accent: accent, cover: Self.cover, visible: !cur.isEmpty)
         // fast songs cut between lines with a swoosh: the old line flies off one way while the new one rushes in behind it
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var swoosh = -1
-        if Self.tempo == .hype && !reduceMotion {
+        if tempo == .hype && !reduceMotion && !Self.calm {
             if bag.isEmpty { bag = Array(0..<8).shuffled() }
             swoosh = bag.removeLast()
         }
         let shout = Self.isShout(cur)
-        if shout && !reduceMotion { swoosh = 5 }  // slam, whatever the tempo
+        if shout && !reduceMotion && !Self.calm { swoosh = 5 }  // slam, whatever the tempo
         if shout && CommandLine.arguments.contains("--debug-lyrics") { FileHandle.standardError.write("shout line\n".data(using: .utf8)!) }
         let side: CGFloat = Bool.random() ? 1 : -1
         if let old = current {  // previous line leaves with a quick fade and shrink
             current = nil
             CATransaction.begin()
-            CATransaction.setAnimationDuration(Self.tempo == .hype ? 0.11 : Self.tempo == .chill ? 0.8 : 0.3)
+            CATransaction.setAnimationDuration(tempo == .hype ? 0.11 : tempo == .chill ? 0.8 : 0.3)
             CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
             old.opacity = 0
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: swoosh >= 0 ? .easeIn : .default))
-            switch (Self.tempo, swoosh) {
+            switch (reduceMotion ? .mid : tempo, swoosh) {
             case (.hype, 0): old.position.x += side * bounds.width * 0.12; old.transform = CATransform3DMakeScale(1.25, 0.9, 1)  // stretched sideways
             case (.hype, 1): old.position.y += side * bounds.height * 0.09; old.transform = CATransform3DMakeScale(0.92, 1.25, 1)
             case (.hype, 2): old.transform = CATransform3DMakeScale(1.3, 1.3, 1)  // comes toward you
@@ -682,7 +738,8 @@ final class LyricStage: NSView {
             case (.hype, 7): old.position.y -= bounds.height * 0.09; old.transform = CATransform3DMakeRotation(side * 0.15, 0, 0, 1)
             case (.hype, _): break
             case (.chill, _): old.position.y += 26  // floats away
-            case (.mid, _): old.transform = CATransform3DMakeScale(0.94, 0.94, 1)
+            case (.mid, _) where !reduceMotion: old.transform = CATransform3DMakeScale(0.94, 0.94, 1)
+            default: break
             }
             CATransaction.commit()
         }
@@ -698,8 +755,7 @@ final class LyricStage: NSView {
         if zi == lastZone { zi = (zi + 1) % Self.zones.count }
         lastZone = zi
         let z = shout ? Zone(x: 0.5, y: 0.52, align: .center) : Self.zones[zi]
-        let maxW = bounds.width * (shout ? 0.9 : z.align == .center ? 0.6 : 0.42)
-        let accent = Self.palette.randomElement() ?? Self.accents.randomElement()!
+        let maxW = bounds.width * (Self.backdrop == .wallpaper ? 0.46 : shout ? 0.78 : z.align == .center ? 0.6 : 0.42)
         let longest = words.indices.max { words[$0].count < words[$1].count }
         let scale = window?.backingScaleFactor ?? 2
         let lineH = ceil(size * 1.18), gap = size * 0.28
@@ -760,8 +816,8 @@ final class LyricStage: NSView {
         }
 
         // subtitle heights come from the wrapped text, so a long translation or next line is never cut off
-        let romA = roman.isEmpty ? nil : attr(roman, size * 0.4, accent.blended(withFraction: 0.55, of: .white) ?? .white, .semibold)
-        let transA = trans.isEmpty ? nil : attr(trans, size * 0.46, NSColor.white.withAlphaComponent(0.92), .medium)
+        let romA = roman.isEmpty ? nil : attr(roman, size * 0.35, accent.blended(withFraction: 0.55, of: .white) ?? .white, .semibold)
+        let transA = trans.isEmpty ? nil : attr(trans, size * 0.32, NSColor.white.withAlphaComponent(0.86), .medium)
         let nextA = next.isEmpty ? nil : attr(next, size * 0.42, NSColor.white.withAlphaComponent(0.6), .semibold)
         func wrappedHeight(_ a: NSAttributedString?) -> CGFloat {
             guard let a else { return 0 }
@@ -777,8 +833,11 @@ final class LyricStage: NSView {
         g.bounds = CGRect(x: 0, y: 0, width: W, height: H)
         // stay clear of the menu bar and the Dock: the wallpaper window covers the whole screen under them
         let m = 40 * k, ins = safeInsets
-        let xLo = W / 2 + ins.left + m, xHi = bounds.width - W / 2 - ins.right - m
-        let yLo = H / 2 + ins.bottom + m, yHi = bounds.height - H / 2 - ins.top - m
+        let maxHeight = (bounds.height - ins.top - ins.bottom - 2*m) * (Self.backdrop == .wallpaper ? 0.40 : 0.86)
+        let fit = max(0.01, min(1, maxHeight / max(H, 1), (bounds.width - ins.left - ins.right - 2*m) / max(W, 1)))
+        g.transform = CATransform3DMakeScale(fit, fit, 1)
+        let xLo = W * fit / 2 + ins.left + m, xHi = bounds.width - W * fit / 2 - ins.right - m
+        let yLo = H * fit / 2 + ins.bottom + m, yHi = bounds.height - H * fit / 2 - ins.top - m
         g.position = CGPoint(x: min(max(z.x * bounds.width, xLo), max(xLo, xHi)),
                              y: min(max(z.y * bounds.height, yLo), max(yLo, yHi)))
         g.shadowColor = NSColor.black.cgColor; g.shadowOpacity = shout ? 0.9 : 0.55; g.shadowRadius = (shout ? 22 : 10) * k; g.shadowOffset = .zero
@@ -793,7 +852,7 @@ final class LyricStage: NSView {
             marked = Set(first..<first + run)
         } else if let l = longest { marked = [l] }
         let timed = delays.count == words.count + 1
-        let popMode = (Self.tempo == .hype || shout) && timed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let popMode = (tempo == .hype || shout) && !Self.calm && timed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let glowPad = size * 0.3
         for (r, row) in rows.enumerated() {
             var x: CGFloat = z.align == .left ? 0 : z.align == .right ? W - rw[r] : (W - rw[r]) / 2
@@ -846,7 +905,7 @@ final class LyricStage: NSView {
         host.addSublayer(g)
         current = g
         CATransaction.commit()
-        showWave(under: CGRect(x: g.position.x - W / 2, y: g.position.y - H / 2, width: W, height: H), color: accent)
+        showWave(under: g.frame, color: accent)
 
         // 3. entrance. All motion is additive so it stacks on each word's curve rotation and position.
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -863,7 +922,6 @@ final class LyricStage: NSView {
         sungHype = popMode
         sungForce = shout ? 1.9 : 1
         if timed { applySung(delays, at: sungNow, retiming: false) }
-        let tempo = Self.tempo
         if swoosh >= 0 {
             func rush(_ key: String, _ from: CGFloat) {
                 let a = CASpringAnimation(keyPath: key)  // overshoots and snaps back: reads as force, not as a glide
@@ -878,13 +936,13 @@ final class LyricStage: NSView {
             case 3: rush("position.x", -side * bounds.width * 0.08); rush("transform.rotation.z", side * 0.3); rush("transform.scale", -0.2)
             case 4: rush("transform.rotation.y", side * 1.1); rush("transform.scale", -0.15)
             case 5:  // slam: comes down from larger, lands with one ring
-                rush("transform.scale", 0.7)
+                rush("transform.scale", 0.23)
                 ring(at: g.position, color: accent, delay: 0.14)
                 if shout { ring(at: g.position, color: .white, delay: 0.24); streaks(at: g.position, color: accent, toward: side, vertical: false) }
                 if Self.thump { shake(g, strength: 14, delay: 0.14) }
-            case 6:  // glitch: flickers into place (and jumps sideways when shaking is on)
+            case 6:  // a short dissolve with an optional sideways kick
                 let o = CAKeyframeAnimation(keyPath: "opacity")
-                o.calculationMode = .discrete; o.duration = 0.3; o.values = [1, 0.3, 1, 0.6, 1]
+                o.calculationMode = .linear; o.duration = 0.24; o.values = [0, 0.72, 1]
                 g.add(o, forKey: "rush.flicker")
                 if Self.thump {
                     let j = CAKeyframeAnimation(keyPath: "position.x")
@@ -905,7 +963,7 @@ final class LyricStage: NSView {
             if swoosh < 4 { streaks(at: g.position, color: accent, toward: side, vertical: swoosh == 1) }
         }
         for (i, l) in wordLayers.enumerated() {
-            let enterS = Double(i) * (tempo == .hype ? 0.028 : tempo == .chill ? 0.11 : 0.055)
+            let enterS = reduce ? 0 : min(0.28, Double(i) * (tempo == .hype ? 0.018 : 0.042))
             let t0 = now + enterS
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0; fade.toValue = 1; fade.duration = tempo == .hype ? 0.08 : tempo == .chill ? 0.9 : 0.25; fade.beginTime = t0; fade.fillMode = .backwards
@@ -923,6 +981,14 @@ final class LyricStage: NSView {
                 a.isAdditive = true; a.duration = duration; a.beginTime = t0; a.fillMode = .backwards
                 a.timingFunction = CAMediaTimingFunction(controlPoints: 0.15, 0.85, 0.25, 1)
                 return a
+            }
+            if Self.calm || tempo == .chill {
+                let rise = CABasicAnimation(keyPath: "position.y")
+                rise.isAdditive = true; rise.fromValue = -size * (tempo == .hype ? 0.42 : 0.16); rise.toValue = 0
+                rise.beginTime = t0; rise.fillMode = .backwards; rise.duration = tempo == .hype ? 0.22 : 0.52
+                rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                l.add(rise, forKey: "softRise")
+                continue
             }
             if tempo == .hype {  // hard and short: slam, whip, flip, punch up
                 func snap(_ key: String, _ from: CGFloat) {
@@ -1001,7 +1067,7 @@ final class LyricStage: NSView {
             f.fromValue = 0; f.toValue = 1; f.duration = popMode ? 0.08 : 0.4; f.beginTime = now + (popMode ? 0.12 : 1) * 0.5; f.fillMode = .backwards
             t.add(f, forKey: "fade")
         }
-        if !reduce && tempo == .hype {  // fast songs push in instead of drifting
+        if !reduce && !Self.calm && tempo == .hype {  // fast songs push in instead of drifting
             let d = CABasicAnimation(keyPath: "transform.scale")
             d.isAdditive = true; d.fromValue = 0; d.toValue = 0.08; d.duration = 4; d.fillMode = .forwards; d.isRemovedOnCompletion = false
             g.add(d, forKey: "push")
@@ -1139,6 +1205,8 @@ final class Lyrics {
     var offset = 0.0
     /// Karaoke mode plays the song this many seconds behind the player, so the lyrics wait for it.
     var lag = 0.0 { didSet { if lag != oldValue { DispatchQueue.main.async { self.redraw() } } } }
+    var onVideoTime: (Double) -> Void = { _ in }
+    func syncVideo() { onVideoTime(Date().timeIntervalSince(base) - lag) }
     private var clock: Double { Date().timeIntervalSince(base) + offset - lag }
     var translate = true
     var onNeedLanguage: (Locale.Language) -> Void = { _ in }  // a song's language is supported but not downloaded yet
@@ -1163,7 +1231,7 @@ final class Lyrics {
     }
     func stop() { DistributedNotificationCenter.default().removeObserver(self); reset() }
 
-    private func reset() { timer?.invalidate(); timer = nil; lines = []; words = []; key = ""; emitted = -2; ja = false; onLine("", "", [], "", ""); onPalette([]); trans = []; onRate(nil); onPlaying(false) }
+    private func reset() { VideoLibrary.shared.select(nil); timer?.invalidate(); timer = nil; lines = []; words = []; key = ""; emitted = -2; ja = false; onLine("", "", [], "", ""); onPalette([]); trans = []; onRate(nil); onPlaying(false) }
 
     @objc private func changed(_ n: Notification) {
         let u = n.userInfo ?? [:]
@@ -1200,7 +1268,9 @@ final class Lyrics {
             if lines.isEmpty { loadLyrics(k, name, artist, ms / 1000) }  // an earlier fetch failed or the song just has none: try again
             return
         }
+        VideoLibrary.shared.select(VideoSong(artist: artist, title: name), seconds: ms / 1000)
         key = k; emitted = -2; fastTicks = 3; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([]); onRate(nil)
+        if VideoLibrary.shared.url != nil { schedule(force: true) }
         Lyrics.fetchPalette(app: app) { [weak self] p in if self?.key == k { self?.onPalette(p) } }
         if let c = cache[k] { load(c); resync(); schedule(force: true); translateTrack(); return }
         loadLyrics(k, name, artist, ms / 1000)
@@ -1286,7 +1356,10 @@ final class Lyrics {
 
     private func schedule(force: Bool = false) {
         timer?.invalidate()
-        guard !lines.isEmpty else { return }
+        guard !lines.isEmpty || VideoLibrary.shared.url != nil else {
+            if force { onLine("", "", [], "", "") }
+            return
+        }
         let e = clock
         let i = lines.lastIndex { $0.t <= e }
         let next = (i ?? -1) + 1
@@ -1306,6 +1379,7 @@ final class Lyrics {
             }
             onLine(i.map { lines[$0].s } ?? "", next < lines.count ? lines[next].s : "", delays, roman, meaning)
         }
+        if VideoLibrary.shared.url != nil { syncVideo() }
         // wake at the next line, but at least every 2.5s (0.7s right after a track change) so a seek or a stale position is
         // noticed quickly. Keep ticking after the last line too: a clock that ran past the end must still be able to recover.
         let cap = fastTicks > 0 ? 0.7 : 2.5
@@ -1596,7 +1670,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var prepWindow: NSWindow?
     func flag(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
 
+    func applicationWillTerminate(_ n: Notification) { VideoLibrary.shared.select(nil) }
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        TemporaryMovie().clear()
         status.button?.image = NSImage(systemSymbolName: "play.rectangle.fill", accessibilityDescription: "Driftlight")
         let m = NSMenu(); m.delegate = self; status.menu = m
 
@@ -1639,6 +1716,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         LookScene.pulseOn = flag("lookBeat", false)
         LyricStage.calm = flag("lookCalm", true)
         LyricStage.backdrop = Backdrop(rawValue: d.string(forKey: "backdrop") ?? "") ?? .takeover
+        VideoLibrary.shared.onMatch = { [weak self] in self?.reloadVideos() }
+        lyrics.onVideoTime = { [weak self] seconds in
+            self?.windows.forEach { $0.stage.scene.syncVideo(seconds, offset: VideoLibrary.shared.offset) }
+        }
         lyrics.onRetime = { [weak self] d in self?.windows.forEach { $0.retime(d) } }
         lyrics.onNeedLanguage = { [weak self] l in self?.needed[l.minimalIdentifier] = l }
         lyrics.onLine = { [weak self] c, nx, d, r, tr in
@@ -1689,7 +1770,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func rebuild() {
-        windows.forEach { $0.close() }
+        windows.forEach { $0.stage.scene.hide(); $0.close() }
         windows = NSScreen.screens.map(WallpaperWindow.init)
         if let c = current { windows.forEach { $0.show(c) } }
         checkCovered()
@@ -1706,7 +1787,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func refresh() {
         let ok = !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
-        windows.forEach { $0.setPlaying(ok && !$0.covered) }  // no occlusion gating: Space switches flip it and caused random pauses
+        windows.forEach {
+            $0.setPlaying(ok && !$0.covered)
+            $0.stage.scene.videoEnabled = ok && !$0.covered
+        }  // no occlusion gating: Space switches flip it and caused random pauses
         updateTap()
     }
 
@@ -1742,7 +1826,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let now = apps.contains { $0.contains(usable.insetBy(dx: 12, dy: 12)) || $0.contains(belowNotch.insetBy(dx: 12, dy: 12)) }
             guard now != w.covered else { continue }
             w.covered = now; changed = true
-            if now { w.setLyric("", ""); w.stage.levels([], beat: false) } else { uncovered = true }
+            if now { w.setLyric("", ""); w.stage.scene.hide(); w.stage.levels([], beat: false) } else { uncovered = true }
             if CommandLine.arguments.contains("--debug-covered") { FileHandle.standardError.write("covered: \(now)\n".data(using: .utf8)!) }
         }
         guard changed else { return }
@@ -1792,6 +1876,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // densely sung but "slow" audio is usually a fast song heard at half time
         let beat = bpm.map { $0 < 100 && (rate ?? 0) >= 2.7 ? $0 * 2 : $0 }
         let new: LyricStage.Tempo
+        LyricStage.automaticTempo = (d.string(forKey: "style") ?? "auto") == "auto"
         switch d.string(forKey: "style") {
         case "chill": new = .chill
         case "mid": new = .mid
@@ -1878,10 +1963,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let stylesItem = NSMenuItem(title: "Animation style", action: nil, keyEquivalent: "")
         stylesItem.submenu = styles
         menu.addItem(stylesItem)
+        addVideoMenu(to: menu)
         let looks = NSMenu()
         let curLook = d.string(forKey: "look") ?? "auto"
         let more = NSMenu()
-        for (title, id, core) in [("Auto (rotates through every look)", "auto", true), ("Reel edit (fast cuts)", "reel", true)] + Look.allCases.map({ ($0.title, $0.rawValue, $0.isCore) }) {
+        for (title, id, core) in [("Auto (rotates through every look)", "auto", true), ("Music video mode", "musicVideo", true), ("Reel edit (fast cuts)", "reel", true)] + Look.allCases.map({ ($0.title, $0.rawValue, $0.isCore) }) {
             let mi = NSMenuItem(title: title, action: #selector(setLook(_:)), keyEquivalent: "")
             mi.target = self; mi.representedObject = id; mi.state = curLook == id ? .on : .off
             (core ? looks : more).addItem(mi)
@@ -1970,7 +2056,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if k == "lookBeat" { LookScene.pulseOn = flag(k, def) }
         if k == "lookCalm" { LyricStage.calm = flag(k, def); lyrics.redraw() }
         if k == "lookSync" { LyricStage.syncScreens = flag(k, def); lyrics.redraw() }
-        if k == "lyricsAll" { windows.forEach { $0.setLyric("", "") }; lyrics.redraw() }
+        if k == "lyricsAll" { windows.forEach { $0.setLyric("", ""); $0.stage.scene.hide() }; lyrics.redraw() }
         if k == "sweep" { LyricStage.sweep = flag(k, def); lyrics.redraw() }
         if k == "translate" { lyrics.translate = flag(k, def); lyrics.translateTrack(); lyrics.redraw() }
         if k == "lockStill", flag(k, def), let c = current { setLockStill(c) }
@@ -1987,17 +2073,31 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var off = Set(d.stringArray(forKey: "autoOff") ?? [])
         if off.contains(id) { off.remove(id) } else { off.insert(id) }
         d.set(Array(off), forKey: "autoOff")
+        resetRotation()
+        if Look(rawValue: id)?.usesVideo == true { rescanVideos() }
         s.state = off.contains(id) ? .off : .on
     }
+    func resetRotation() {
+        LyricStage.sharedDirector.song = ""
+        LyricStage.sharedDirector.left = 0
+        LyricStage.sharedDirector.bag = []
+        for w in windows { w.stage.resetLocalRotation() }
+    }
     @objc func setAutoAll(_ s: NSMenuItem) {
+        resetRotation()
         let all = (s.representedObject as? String) == "+all"
         d.set(all ? [] : Look.allCases.map { $0.rawValue }, forKey: "autoOff")
+        rescanVideos()
         for it in s.menu?.items ?? [] where it.action == #selector(toggleAutoLook(_:)) { it.state = all ? .on : .off }
     }
     @objc func setLook(_ s: NSMenuItem) {
         guard let id = s.representedObject as? String else { return }
         d.set(id, forKey: "look")
         LyricStage.lookChoice = id
+        if VideoLibrary.shared.url == nil { VideoLibrary.shared.select(VideoLibrary.shared.song) }
+        if (id == "musicVideo" || Look(rawValue: id)?.usesVideo == true) && !flag("lyrics", true) {
+            d.set(true, forKey: "lyrics"); lyrics.start(); lyrics.syncNow()
+        }
         lyrics.redraw()
     }
     @objc func setBackdrop(_ s: NSMenuItem) {
@@ -2046,6 +2146,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 // MARK: - entry
 
 let args = CommandLine.arguments
+if args.contains("--test-video") { exit(testMusicVideos(args.count > 2 ? args[2] : nil) ? 0 : 1) }
+if args.contains("--test-scenes") { exit(testScenes() ? 0 : 1) }
 if args.contains("--test-glyphs") { exit(testGlyphs() ? 0 : 1) }
 if args.contains("--test-rhyme") { exit(testRhyme() ? 0 : 1) }
 if args.contains("--test-karaoke") { exit(testKaraoke() ? 0 : 1) }

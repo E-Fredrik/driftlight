@@ -16,13 +16,35 @@ Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, n
   - pinyin, romaji, Hangul and other romanization under lines in scripts without an alphabet
   - an English translation line, translated on your Mac with Apple's Translation framework
   - accent colors taken from the album cover (Spotify only)
-  - a frequency wave under the lyrics, and animation styles that follow the tempo (hype, balanced, chill); in hype, words snap in as they are sung and shout lines slam. Lyric shaking is optional and off by default
+  - a frequency wave and optional beat pulses. Automatic motion follows tempo and the spacing between sung words. Choose Chill, Balanced or Hype to set the pace manually.
+
+## Lyric looks
+
+Choose **Lyric look** to pin a design or use **Looks played by Auto** to select which designs rotate. Nocturne draws a moon above moving ridges. Silk tide lifts words over flowing lines. Hush settles gently into focus and Cadence gives each word a rhythmic lift. Photo strip uses the cover when available and illustrated frames otherwise. Photo strip, Polaroid, Collage and Stickers retain two previous phrases when motion is enabled.
+
+Vinyl spins the album cover at the centre of a record. Last train follows a passing train across a layered skyline. Cherry blossom and Fireflies add gentle movement at the edges of the scene. Eclipse pairs curved lettering with a luminous rim. Soundcheck follows the frequency wave when audio levels are available and uses a gentle repeating animation otherwise. In wallpaper mode each of these looks uses a small ornament above the words.
+
+Full screen takeover keeps the artwork behind the menu bar while fitting lyrics inside the usable display. Text over the wallpaper uses a smaller moving area. Romanization and English appear with the current line when available and enabled. They take the place of the next line preview.
+
+## Music videos
+
+Play a song in Spotify or Music and choose **Music videos** in the menu bar. **Music video mode** keeps the video playing through instrumental passages and rotates between Cinematic film, Video pop and Director’s focus. You can pin one style in **Lyric look** or use the individual checkboxes in **Looks played by Auto**. Auto gives matching videos priority and mixes them with other looks. In Full screen takeover, direct streams and local movies fill the desktop behind the animated lyrics. The picture keeps its aspect ratio and may crop along the edges. Music video mode keeps the same movie running as Film, Video pop and Director’s focus alternate with Hush and Tide or Cadence and Prism. Text over wallpaper switches to full screen when a video look has a movie. The usual wallpaper returns when the look ends. Floating card remains available as an explicit choice.
+
+Driftlight checks your manual selection first, then the top level of your chosen folder, then searches Internet Archive and YouTube links in parallel. TheAudioDB supplies YouTube links without setup. To search YouTube directly, open **Music videos** and enter a YouTube Data API v3 key under **YouTube search API key**. Saving an empty field removes the key from macOS Keychain. Use a filename such as `Artist - Title.mp4` with the same artist and title as the music player. MOV and M4V also work. For an alternate edit, use **Choose video for this song** or **Link YouTube or video URL**. Paste a YouTube watch or share link, a direct HTTPS movie, or a seekable HLS stream.
+
+YouTube links use the official player on the primary display. Radio and playlist parameters are ignored. In Text over wallpaper and Full screen takeover, the full screen player requests YouTube captions when available. Turn off **Full screen YouTube with available captions** to see Driftlight lyrics below the player. For animated lyrics over a local copy of a linked video, put a single file named with its exact video ID (for example `HtWjEHbl0Q4.mp4`) in the selected music video folder. Choose **Refresh video matches**. Driftlight retains the YouTube link if the copy is removed. To put words over the picture, select **Choose local video for lyric overlay** or link a direct media stream. If the video cannot be embedded, choose **Open on YouTube**. Playback depends on an internet connection and the video owner’s embedding settings. Direct movies and local videos support lyrics over the picture.
+
+**Prefer temporary movies for animated lyrics** is on by default. Driftlight prioritizes Internet Archive MP4 matches for the same song, including when a YouTube link is saved. The match may be a different edit. Your saved link remains available as a fallback. Turning off this option clears the temporary movie and keeps manual YouTube links on the embedded player.
+
+Only one temporary movie is kept. Downloads stop at 150 MB and check for 5 GB of remaining free space. Incomplete copies are discarded. The current copy is removed on track change, normal quit or the next launch after a crash. If the movie cannot be saved, Driftlight tries streaming it. The storage limit applies to Driftlight’s temporary movie file. YouTube videos stay in the official player.
+
+Online matches check artist and title. Archive also checks runtime, as does TheAudioDB when track duration is available. Coverage varies and a match may be an unofficial edit. When no movie is available, lyrics continue over the regular artwork. The music player supplies all audio. If the video has an extra intro, use the positive timing controls to skip ahead in the video. Timing adjustments are saved for each song.
 
 ## Requirements
 
 - macOS 14 or later (translation needs macOS 26 or later)
 - Swift toolchain (Xcode) to build
-- `ffmpeg` for the loop converter
+- `ffmpeg` for the loop converter and optional local video fallback when the native decoder fails
 - Python 3 for the Wallspace importer
 
 ## Build and run
@@ -47,6 +69,8 @@ build/Driftlight.app/Contents/MacOS/Driftlight --import path/to/folder   # Wallp
 Wallspace clears its cache daily, and only wallpapers you have downloaded there are on disk. `import-wallspace.py` remembers what it has seen, so wallpapers you delete are not re-imported (`--all` ignores that). Wallpaper Engine files must come from your own copy; scene and application wallpapers are not supported.
 
 ## Privacy
+
+Music video discovery is on by default. When a video look is enabled and local matching fails, Driftlight queries Internet Archive and TheAudioDB with the artist and title. With a saved YouTube link and temporary movies enabled, Driftlight queries Internet Archive for the song even when the link is playable. If configured, automatic discovery also searches YouTube directly with your API key. Turn off **Find YouTube and Internet Archive videos automatically** under **Music videos** to stop those searches. Linked files, direct URLs and timing offsets are saved in local preferences. Choose **Forget manual selection** to remove a link. Remote playback contacts the video host. Linking a YouTube video loads the YouTube player and contacts Google even if automatic discovery is off.
 
 - Lyrics: the track name, artist and length are sent to lrclib.net to find lyrics.
 - Frequency wave and tempo: the app taps the audio of Spotify or Music only (macOS asks for System Audio Recording permission). It is analysed in memory and never stored or sent. Turn it off in the menu.

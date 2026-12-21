@@ -2150,6 +2150,16 @@ if args.contains("--test-video") { exit(testMusicVideos(args.count > 2 ? args[2]
 if args.contains("--test-scenes") { exit(testScenes() ? 0 : 1) }
 if args.contains("--test-glyphs") { exit(testGlyphs() ? 0 : 1) }
 if args.contains("--test-rhyme") { exit(testRhyme() ? 0 : 1) }
+if let i = args.firstIndex(of: "--test-video-search"), args.count > i + 2 {  // --test-video-search <artist> <title> [seconds]: the real yt-dlp search
+    let song = VideoSong(artist: args[i + 1], title: args[i + 2])
+    let seconds = args.count > i + 3 ? Double(args[i + 3]) ?? 0 : 0
+    Task {
+        let found = await VideoDiscovery.youtubeSearch(song, duration: seconds)
+        print("video search:", found?.absoluteString ?? "no match")
+        exit(found == nil ? 1 : 0)
+    }
+    RunLoop.main.run()
+}
 if args.contains("--test-karaoke") { exit(testKaraoke() ? 0 : 1) }
 if args.count > 1, args[1] == "--demo-looks" { runLookDemo(args) }
 if args.count > 2, args[1] == "--import" {

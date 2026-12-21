@@ -126,18 +126,21 @@ extension VideoDiscovery {
 
     /// Catalogue and Internet Archive first; when they find nothing, a YouTube search through yt-dlp (the user's own install).
     static func search(_ song: VideoSong, duration: Double, key: String?) async throws -> URL? {
-        if let found = try await catalogSearch(song, duration: duration, key: key) { return found }
+        // The catalogues failing (offline, rate limited) must never stop the YouTube search, so their errors are dropped here.
+        if let found = try? await catalogSearch(song, duration: duration, key: key) { return found }
         try Task.checkCancellation()
-        return await youtubeSearch(song, duration: duration)
+        if let found = await youtubeSearch(song, duration: duration) { return found }
+        try Task.checkCancellation()
+        return await youtubeSearch(song, duration: duration)  // one more try: a flaky connection often answers the second time
     }
 
-    private static let unwanted = ["lyrics", "lyric", "live", "cover", "reaction", "instrumental", "karaoke", "remix", "audio", "sped up", "slowed", "nightcore", "fan made", "teaser", "shorts"]
+    private static let unwanted = ["lyrics", "lyric", "live", "cover", "reaction", "instrumental", "karaoke", "remix", "audio", "sped up", "slowed", "nightcore", "fan made", "teaser", "shorts", "dance practice", "performance", "fancam", "behind", "making", "tutorial", "choreography", "mcountdown", "music core", "inkigayo", "music bank", "show champion"]
 
     /// The best YouTube result: the title and the artist both appear, the length is near the song's, nothing like a lyric video or live cut.
     static func rank(_ output: String, song: VideoSong, duration: Double) -> URL? {
         let a = normalized(song.artist), t = normalized(song.title), wanted = normalized(song.title + " " + song.artist)
         var best: (score: Int, id: String)?
-        for line in output.split(separator: "\n") {
+        for (position, line) in output.split(separator: "\n").enumerated() {
             let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard f.count >= 4, f[0].range(of: "^[A-Za-z0-9_-]{6,20}$", options: .regularExpression) != nil else { continue }
             let name = normalized(f[2]), channel = normalized(f[3]), length = Double(f[1])
@@ -148,7 +151,11 @@ extension VideoDiscovery {
             if name.contains("official") { score += 3 }
             if channel.contains("vevo") || channel.contains(a) { score += 2 }
             if name.contains("music video") || name.hasSuffix(" mv") { score += 2 }
-            if length != nil && duration > 0 { score += 1 }
+            score += max(0, 6 - position)  // YouTube's own ranking counts: the real video is usually first
+            if let length, duration > 0 {  // the closer to the song's length the better
+                let gap = abs(length - duration)
+                score += gap <= 2 ? 10 : gap <= 5 ? 6 : gap <= 8 ? 3 : 0
+            }
             if best == nil || score > best!.score { best = (score, f[0]) }
         }
         return best.flatMap { URL(string: "https://www.youtube.com/watch?v=" + $0.id) }

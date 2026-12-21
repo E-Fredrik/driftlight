@@ -348,7 +348,7 @@ extension App {
         sub.addItem(.separator())
         if let track = library.song {
             item(track.artist + " • " + track.title, nil)
-            item(library.failure ?? library.url.flatMap(YouTubeClip.id).map { "YouTube • " + $0 } ?? library.url?.lastPathComponent ?? (library.searching ? "Searching…" : "No matching video"), nil)
+            item(library.failure ?? library.url.flatMap(YouTubeClip.id).map { "YouTube • " + $0 } ?? library.url?.lastPathComponent ?? (library.searching ? "Searching…" : library.canSearch ? "No matching video" : "Pick Auto or a video look to search"), nil)
             if let url = library.url, let id = YouTubeClip.id(url) {
                 item("Open on YouTube", #selector(openYouTube(_:)), id)
             }

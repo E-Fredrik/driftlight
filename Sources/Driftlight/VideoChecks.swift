@@ -235,6 +235,9 @@ func testMusicVideos(_ file: String?) -> Bool {
     let rick = VideoSong(artist: "Rick Astley", title: "Never Gonna Give You Up")
     check(VideoDiscovery.rank(rows, song: rick, duration: 213)?.absoluteString == "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "YouTube search picks the official video, not a lyric or TV cut")
     check(VideoDiscovery.rank(rows, song: rick, duration: 400) == nil, "YouTube search rejects a different length")
+    let h2h = ["n7kFRxFIPrI\t224\tHearts2Hearts 하츠투하츠 'STYLE' MV\tSMTOWN", "NLjMZJKMOIc\t219\tHearts2Hearts 하츠투하츠 'STYLE' Dance Practice\tHearts2Hearts",
+               "Mt0rKB7o8YA\t210\tHearts2Hearts - STYLE (Lyrics)\t7clouds K-pop", "z14Z86oQ-1E\t234\t[Teenieping X Hearts2Hearts] 'STYLE’ MV @hearts2hearts.official\tTeeniepingTV"].joined(separator: "\n")
+    check(VideoDiscovery.rank(h2h, song: VideoSong(artist: "Hearts2Hearts", title: "Style"), duration: 224)?.absoluteString == "https://www.youtube.com/watch?v=n7kFRxFIPrI", "Hearts2Hearts Style finds the SMTOWN MV, not the collab or dance practice")
     print("video checks, failures", failures)
     return failures == 0
 }

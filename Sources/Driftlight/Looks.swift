@@ -8,7 +8,7 @@ import CoreImage
 // bare text over the wallpaper. Everything is Core Animation with begin times, so nothing runs between line changes.
 
 enum Look: String, CaseIterable {
-    case classic, letters, frame, echo, flow, page, tiles, pop, neon, marquee, tunnel, karaoke, cutout, rhyme, comic, terminal, subtitle, depth, glass, poster, film, orbit, sticker, ribbon, flap, letter, fog, bubbles, arcade, stars, aurora, ink, papercut, lava, neonsign, chalk, sheet, billboard, collage, solo, arc, rise, drop, stretch, ramp, warp, marker, prism, cuts
+    case classic, letters, frame, echo, flow, page, tiles, pop, neon, marquee, tunnel, karaoke, cutout, rhyme, comic, terminal, subtitle, depth, glass, poster, film, orbit, sticker, ribbon, flap, letter, fog, bubbles, arcade, stars, aurora, ink, papercut, lava, neonsign, chalk, sheet, billboard, collage, solo, arc, rise, drop, stretch, ramp, warp, marker, prism, cuts, polaroid, roadsign, receipt, bulbs
     /// The looks drawn in classic's language (rounded type, wallpaper kept visible): the menu's main list and Auto's pool.
     var isCore: Bool { [.classic, .billboard, .collage, .solo, .arc, .rise, .drop, .stretch, .ramp, .warp, .marker, .prism, .cuts].contains(self) }
     /// Looks laid out for the whole screen that would break if moved or shrunk into a zone.
@@ -38,6 +38,10 @@ enum Look: String, CaseIterable {
         case .film: return "Cinematic film"
         case .orbit: return "Orbit"
         case .sticker: return "Stickers"
+        case .polaroid: return "Polaroid"
+        case .roadsign: return "Road sign"
+        case .receipt: return "Receipt"
+        case .bulbs: return "Theatre lights"
         case .ribbon: return "Audio ribbon"
         case .flap: return "Split-flap board"
         case .letter: return "Handwritten letter"
@@ -200,6 +204,10 @@ final class LookScene {
         case .film: buildFilm(g)
         case .orbit: buildOrbit(g)
         case .sticker: buildSticker(g)
+        case .polaroid: buildPolaroid(g)
+        case .roadsign: buildRoadSign(g)
+        case .receipt: buildReceipt(g)
+        case .bulbs: buildBulbs(g)
         case .ribbon: buildRibbon(g)
         case .flap: buildFlap(g)
         case .letter: buildLetter(g, c.history)
@@ -587,7 +595,7 @@ final class LookScene {
         case .pop: return calm()
         case .poster: return calm()
         case .orbit: return solid(0.05, 0.06, 0.10)
-        case .sticker: return calm()
+        case .sticker, .polaroid, .roadsign, .receipt, .bulbs: return calm()
         case .glass:
             let l = solid(0.04, 0.04, 0.08)
             let cols = [accent, second(.systemTeal), palette.count > 2 ? palette[2] : NSColor.systemPurple]
@@ -1580,6 +1588,134 @@ final class LookScene {
     }
 
     /// Romanization and English translation of the line, in a small dark pill at the foot of every look (so it is never missing).
+    private func panel(_ rect: CGRect, _ color: NSColor, radius: CGFloat, in parent: CALayer) -> CALayer {
+        let l = CALayer()
+        l.frame = rect; l.backgroundColor = color.cgColor; l.cornerRadius = radius
+        parent.addSublayer(l)
+        return l
+    }
+
+    /// A polaroid dropped on the screen: the album colours as the photo, the line written on the white strip below.
+    private func buildPolaroid(_ g: CALayer) {
+        let cw = min(u * 0.78, area.width * 0.7), m = cw * 0.07, photoH = cw * 0.8
+        let f = flowFit(cw * 0.12, maxW: cw - 2 * m, maxH: cw * 0.34, weight: .bold, lineK: 1.15)
+        let capH = max(cw * 0.3, f.block + m * 1.4), ch = m + photoH + capH
+        let card = CALayer()
+        card.bounds = CGRect(x: 0, y: 0, width: cw, height: ch)
+        card.position = CGPoint(x: area.width / 2, y: area.height / 2)
+        card.backgroundColor = NSColor(white: 0.96, alpha: 1).cgColor; card.cornerRadius = cw * 0.015
+        card.shadowColor = NSColor.black.cgColor; card.shadowOpacity = 0.5; card.shadowRadius = u * 0.03; card.shadowOffset = CGSize(width: 0, height: -u * 0.015)
+        card.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat.random(in: -0.07...0.07)))
+        g.addSublayer(card)
+        let photo = CAGradientLayer()
+        photo.frame = CGRect(x: m, y: ch - m - photoH, width: cw - 2 * m, height: photoH)
+        photo.colors = [lighter(palette.first ?? accent).cgColor, (palette.dropFirst().first ?? accent2).withAlphaComponent(0.85).cgColor, NSColor(white: 0.08, alpha: 1).cgColor]
+        photo.startPoint = CGPoint(x: 0, y: 1); photo.endPoint = CGPoint(x: 1, y: 0)
+        card.addSublayer(photo)
+        let tape = panel(CGRect(x: cw * 0.36, y: ch - m * 0.55, width: cw * 0.28, height: m * 1.1), NSColor(white: 1, alpha: 0.55), radius: 1, in: card)
+        tape.transform = CATransform3DMakeRotation(0.05, 0, 0, 1)
+        let ink = NSColor(white: 0.13, alpha: 1)
+        let spots = flowSpots(f, centerX: cw / 2, centerY: capH / 2 + (m * 0.2))
+        for i in words.indices {
+            let t = txt(words[i], f.size, ink, weight: .bold)
+            place(t, spots[i].x, spots[i].y, in: card)
+            appear(t.l, start(i))
+        }
+        slide(card, "position.y", from: u * 0.3, at: 0, dur: 0.3)
+    }
+
+    /// A green motorway sign: white border, white capitals, lit up as each word is sung.
+    private func buildRoadSign(_ g: CALayer) {
+        let maxW = min(area.width * 0.86, u * 1.6)
+        let f = flowFit(u * 0.16, maxW: maxW * 0.86, maxH: u * 0.5, weight: .bold, lineK: 1.12)
+        let w = (f.rowW.max() ?? 0) + f.size * 1.4, h = f.block + f.size * 1.2
+        let cx = area.width / 2, cy = area.height / 2
+        let sign = panel(CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h), NSColor(srgbRed: 0.0, green: 0.36, blue: 0.24, alpha: 1), radius: f.size * 0.3, in: g)
+        sign.borderColor = NSColor.white.cgColor; sign.borderWidth = f.size * 0.07
+        sign.shadowColor = NSColor.black.cgColor; sign.shadowOpacity = 0.5; sign.shadowRadius = u * 0.03; sign.shadowOffset = CGSize(width: 0, height: -u * 0.015)
+        let spots = flowSpots(f, centerX: cx, centerY: cy)
+        for i in words.indices {
+            let t = txt(words[i], f.size, .white, weight: .bold)
+            place(t, spots[i].x, spots[i].y, in: g)
+            appear(t.l, start(i))
+        }
+        slide(sign, "position.x", from: -u * 0.3, at: 0, dur: 0.25)
+    }
+
+    /// A till receipt in a monospace face: the line prints onto the paper word by word.
+    private func buildReceipt(_ g: CALayer) {
+        let size = u * 0.05, lh = size * 1.55
+        let cw = ("M" as NSString).size(withAttributes: [.font: font(size, .medium, false, true)]).width
+        let cols = max(10, Int(min(area.width * 0.8, u * 0.9) / cw))
+        var rows: [[(i: Int, col: Int)]] = [[]]
+        var col = 0
+        for i in words.indices {
+            let len = words[i].count
+            if col > 0 && col + 1 + len > cols { rows.append([]); col = 0 }
+            if col > 0 { col += 1 }
+            rows[rows.count - 1].append((i, col)); col += len
+        }
+        let pw = CGFloat(cols) * cw + size * 2.4, ph = CGFloat(rows.count + 5) * lh + size
+        let cx = area.width / 2, top = area.height / 2 + ph / 2
+        let paper = panel(CGRect(x: cx - pw / 2, y: top - ph, width: pw, height: ph), NSColor(srgbRed: 0.97, green: 0.96, blue: 0.92, alpha: 1), radius: 2, in: g)
+        paper.shadowColor = NSColor.black.cgColor; paper.shadowOpacity = 0.45; paper.shadowRadius = u * 0.025; paper.shadowOffset = CGSize(width: 0, height: -u * 0.012)
+        let ink = NSColor(white: 0.14, alpha: 1)
+        let x0 = cx - CGFloat(cols) * cw / 2
+        func line(_ s: String, _ r: Int, _ a: CGFloat = 1) {
+            let t = txt(s, size, ink.withAlphaComponent(a), weight: .medium, mono: true)
+            place(t, cx, top - lh * (CGFloat(r) + 1.3), in: g)
+        }
+        let dashes = String(repeating: "-", count: cols)
+        line(dashes, 0, 0.5); line("DRIFTLIGHT  NOW PLAYING", 1, 0.8); line(dashes, 2, 0.5)
+        for (r, row) in rows.enumerated() {
+            for (i, c0) in row {
+                let t = txt(words[i], size, ink, weight: .medium, mono: true)
+                place(t, x0 + (CGFloat(c0) + CGFloat(words[i].count) / 2) * cw, top - lh * (CGFloat(r) + 4.3), in: g)
+                appear(t.l, start(i))
+            }
+        }
+        line(dashes, rows.count + 3, 0.5)
+        slide(paper, "position.y", from: u * 0.25, at: 0, dur: 0.3)
+    }
+
+    /// Theatre lights: a dark board ringed by warm bulbs that chase round it, the words glowing inside.
+    private func buildBulbs(_ g: CALayer) {
+        let f = flowFit(u * 0.2, maxW: min(area.width * 0.78, u * 1.5), maxH: u * 0.5, weight: .black, lineK: 1.1)
+        let w = (f.rowW.max() ?? 0) + f.size * 1.4, h = f.block + f.size * 1.1
+        let cx = area.width / 2, cy = area.height / 2
+        let board = panel(CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h), NSColor(srgbRed: 0.08, green: 0.05, blue: 0.06, alpha: 0.92), radius: f.size * 0.25, in: g)
+        let warm = NSColor(srgbRed: 1.0, green: 0.82, blue: 0.45, alpha: 1)
+        let step = u * 0.075, r = u * 0.013
+        var pts: [CGPoint] = []
+        let nx = max(3, Int(w / step)), ny = max(2, Int(h / step))
+        for k in 0..<nx { pts.append(CGPoint(x: board.frame.minX + w * CGFloat(k) / CGFloat(nx), y: board.frame.maxY)) }
+        for k in 0..<ny { pts.append(CGPoint(x: board.frame.maxX, y: board.frame.maxY - h * CGFloat(k) / CGFloat(ny))) }
+        for k in 0..<nx { pts.append(CGPoint(x: board.frame.maxX - w * CGFloat(k) / CGFloat(nx), y: board.frame.minY)) }
+        for k in 0..<ny { pts.append(CGPoint(x: board.frame.minX, y: board.frame.minY + h * CGFloat(k) / CGFloat(ny))) }
+        for (k, p) in pts.enumerated() {
+            let b = CALayer()
+            b.bounds = CGRect(x: 0, y: 0, width: r * 2, height: r * 2); b.position = p; b.cornerRadius = r
+            b.backgroundColor = warm.cgColor
+            b.shadowColor = warm.cgColor; b.shadowOpacity = 0.9; b.shadowRadius = r * 1.6; b.shadowOffset = .zero
+            b.shadowPath = CGPath(ellipseIn: b.bounds, transform: nil)  // a known shape keeps 80 glowing bulbs cheap to draw
+            g.addSublayer(b)
+            if !reduce {
+                let a = CABasicAnimation(keyPath: "opacity")
+                a.fromValue = 1; a.toValue = 0.3; a.duration = 0.45; a.autoreverses = true; a.repeatCount = .infinity
+                a.timeOffset = Double(k) * 0.06
+                b.add(a, forKey: "chase")
+            }
+        }
+        let spots = flowSpots(f, centerX: cx, centerY: cy)
+        for i in words.indices {
+            let t = txt(words[i], f.size, NSColor(srgbRed: 1, green: 0.95, blue: 0.82, alpha: 1), weight: .black)
+            t.l.shadowColor = warm.cgColor; t.l.shadowOpacity = 0.7; t.l.shadowRadius = f.size * 0.12; t.l.shadowOffset = .zero
+            place(t, spots[i].x, spots[i].y, in: g)
+            appear(t.l, start(i))
+        }
+        spring(board, "transform.scale", from: 0.9, to: 1, at: 0)
+    }
+
     private func buildCaptions(_ roman: String, _ trans: String, look: Look) {
         guard let clip, !(roman.isEmpty && trans.isEmpty) else { return }
         let box = CALayer()
@@ -2056,7 +2192,8 @@ final class LookScene {
         (0.5, 0.56, 1.0), (0.31, 0.74, 0.62), (0.69, 0.74, 0.62), (0.31, 0.43, 0.62), (0.69, 0.43, 0.62),
         (0.31, 0.56, 0.62), (0.69, 0.56, 0.62), (0.5, 0.78, 0.7), (0.5, 0.45, 0.7)]
     private var zone = 0
-    /// Moves a built line to its zone and gives it a warp like Classic's: a tilt, or a perspective turn about the up or the side axis.
+    /// Moves a built line to its zone and gives it a warp like Classic's: a tilt, a slant, or a squash or stretch. Flat transforms only:
+    /// a perspective (m34) on a line group tears the real window in half (the stage already has one for Classic's 3D flip).
     /// `k` is how far it goes (1 = the whole zone move and shrink). A rebuild for a clock correction keeps both.
     private func applyZone(_ g: CALayer, k: CGFloat, warped: Bool) {
         if !quiet {
@@ -2064,19 +2201,21 @@ final class LookScene {
             while z == zone { z = Int.random(in: 0..<4) == 0 ? 0 : Int.random(in: 1..<Self.zones.count) }
             zone = z
             let sign: CGFloat = Bool.random() ? 1 : -1
-            let kinds: [(Int, CGFloat)] = [(0, 0), (1, CGFloat.random(in: 0.045...0.1) * sign), (1, CGFloat.random(in: 0.045...0.1) * sign), (2, 0.3 * sign), (3, 0.22 * sign)]
+            let kinds: [(Int, CGFloat)] = [(0, 0), (1, CGFloat.random(in: 0.045...0.1) * sign), (1, CGFloat.random(in: 0.045...0.1) * sign), (2, 0.2 * sign), (3, 0.22 * sign)]
             warp = warped ? kinds.randomElement()! : (0, 0)
+            if let f = ProcessInfo.processInfo.environment["HUSS_WARP"].flatMap({ Int($0) }), warped { warp = (f, f == 1 ? 0.08 : f == 2 ? 0.2 : f == 3 ? 0.22 : 0) }  // test hook: force a warp kind
         }
         let zn = Self.zones[zone]
         let sc = (1 - (1 - zn.s) * k) * (mode == .wallpaper ? 0.9 : 1)  // over the bare wallpaper the whole screen is the area, so type is smaller
         var t = CATransform3DConcat(g.transform, CATransform3DMakeScale(sc, sc, 1))
         switch warp.kind {
         case 1: t = CATransform3DConcat(t, CATransform3DMakeRotation(warp.amt, 0, 0, 1))
-        case 2, 3:
-            var persp = CATransform3DIdentity
-            persp.m34 = -1 / (area.width * 1.1)
-            persp = CATransform3DRotate(persp, warp.amt, warp.kind == 3 ? 1 : 0, warp.kind == 2 ? 1 : 0, 0)
-            t = CATransform3DConcat(t, persp)
+        case 2:  // a slant
+            var shear = CATransform3DIdentity
+            shear.m21 = warp.amt
+            t = CATransform3DConcat(t, shear)
+        case 3:  // squashed wide, or stretched tall
+            t = CATransform3DConcat(t, CATransform3DMakeScale(1 + warp.amt * 0.5, 1 - warp.amt * 0.4, 1))
         default: break
         }
         g.transform = t
@@ -2494,7 +2633,9 @@ func runLookDemo(_ a: [String]) {
     win.contentView = back
     stage.autoresizingMask = [.width, .height]
     back.addSubview(stage)
+    win.level = .floating  // stays in front, so a screenshot of the screen shows it
     win.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
     LyricStage.lookChoice = look.rawValue
     LyricStage.backdrop = mode
     if ProcessInfo.processInfo.environment["HUSS_TEMPO"] == "hype" { LyricStage.tempo = .hype }

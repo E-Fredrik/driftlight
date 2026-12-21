@@ -273,7 +273,11 @@ final class LyricStage: NSView {
     /// Auto puts every look in a shuffled bag and takes them in turn, so all of them come round; the music's mood only
     /// decides which of the looks still in the bag goes next.
     private func nextLook(_ dir: LookDirector, reel: Bool) -> Look {
-        if dir.bag.isEmpty { dir.bag = Look.allCases.shuffled() }
+        let off = Set(UserDefaults.standard.stringArray(forKey: "autoOff") ?? [])
+        var allowed = Look.allCases.filter { !off.contains($0.rawValue) }
+        if allowed.isEmpty { allowed = Look.allCases }  // every box unticked: play them all rather than none
+        dir.bag.removeAll { !allowed.contains($0) }
+        if dir.bag.isEmpty { dir.bag = allowed.shuffled() }
         let fits = pool()
         let usable = dir.bag.filter { $0 != dir.look && !(reel && $0 == .classic) }
         let pick = usable.first(where: { fits.contains($0) }) ?? usable.first ?? .classic
@@ -1889,6 +1893,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let looksItem = NSMenuItem(title: "Lyric look", action: nil, keyEquivalent: "")
         looksItem.submenu = looks
         menu.addItem(looksItem)
+        let autoMenu = NSMenu()
+        let autoOff = Set(d.stringArray(forKey: "autoOff") ?? [])
+        for (title, id) in [("Tick all", "+all"), ("Untick all", "-all")] {
+            let mi = NSMenuItem(title: title, action: #selector(setAutoAll(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = id
+            autoMenu.addItem(mi)
+        }
+        autoMenu.addItem(.separator())
+        for l in Look.allCases {
+            let mi = NSMenuItem(title: l.title, action: #selector(toggleAutoLook(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = l.rawValue; mi.state = autoOff.contains(l.rawValue) ? .off : .on
+            autoMenu.addItem(mi)
+        }
+        let autoItem = NSMenuItem(title: "Looks played by Auto", action: nil, keyEquivalent: "")
+        autoItem.submenu = autoMenu
+        menu.addItem(autoItem)
         let backs = NSMenu()
         let curBack = d.string(forKey: "backdrop") ?? "takeover"
         for b in Backdrop.allCases {
@@ -1961,6 +1981,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         d.set(s.representedObject as? String, forKey: "style")
         updateTempo()
         lyrics.redraw()
+    }
+    @objc func toggleAutoLook(_ s: NSMenuItem) {
+        guard let id = s.representedObject as? String else { return }
+        var off = Set(d.stringArray(forKey: "autoOff") ?? [])
+        if off.contains(id) { off.remove(id) } else { off.insert(id) }
+        d.set(Array(off), forKey: "autoOff")
+        s.state = off.contains(id) ? .off : .on
+    }
+    @objc func setAutoAll(_ s: NSMenuItem) {
+        let all = (s.representedObject as? String) == "+all"
+        d.set(all ? [] : Look.allCases.map { $0.rawValue }, forKey: "autoOff")
+        for it in s.menu?.items ?? [] where it.action == #selector(toggleAutoLook(_:)) { it.state = all ? .on : .off }
     }
     @objc func setLook(_ s: NSMenuItem) {
         guard let id = s.representedObject as? String else { return }

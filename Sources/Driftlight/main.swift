@@ -248,7 +248,7 @@ final class LyricStage: NSView {
     let scene = LookScene()
     private var lineHistory: [String] = [], histTitle = ""
     /// What changes the look: with several screens it is shared, so they all show the same look and accent.
-    final class LookDirector { var look = Look.classic, left = 0, lastCur = "", accent: NSColor? }
+    final class LookDirector { var look = Look.classic, left = 0, lastCur = "", accent: NSColor?, bag: [Look] = [] }
     static let sharedDirector = LookDirector()
     private let ownDirector = LookDirector()
     static var syncScreens = true
@@ -261,13 +261,24 @@ final class LyricStage: NSView {
     private func pool() -> [Look] {
         let quiet = everLoud && (loud < 0.1 || (avgLoud > 0.05 && loud < avgLoud * 0.55))
         let loudPart = avgLoud > 0.05 && loud > avgLoud * 1.25
-        let brightSong = bright > 0.4
-        if quiet { return [.subtitle, .page, .terminal, .depth, .neon, .film, .glass, .fog, .letter, .stars, .bubbles, .aurora, .ink, .snowglobe, .microscope, .sheet, .chalk, .lighthouse, .tape] }
+        let calmLooks: [Look] = [.arc, .marker, .classic, .prism, .solo, .rise, .subtitle, .page, .terminal, .depth, .neon, .film, .glass, .fog, .letter, .stars, .bubbles, .aurora, .ink, .sheet, .chalk, .papercut]
+        if quiet { return calmLooks }
         switch Self.tempo {
-        case .chill: return brightSong ? [.page, .karaoke, .cutout, .flow, .frame, .glass, .poster, .film, .orbit, .ribbon, .letter, .stars, .bubbles, .aurora, .ink, .vinyl, .papercut, .chalk, .sheet, .snowglobe, .classic] : [.neon, .depth, .marquee, .rhyme, .terminal, .tunnel, .film, .glass, .vhs, .fog, .stars, .ribbon, .aurora, .microscope, .tape, .lighthouse, .neonsign, .classic]
-        case .mid: return brightSong ? [.comic, .letters, .karaoke, .cutout, .tiles, .pop, .flow, .poster, .sticker, .glass, .orbit, .ribbon, .flap, .arcade, .bubbles, .vinyl, .papercut, .lava, .neonsign, .sheet, .tape, .classic] : [.frame, .echo, .rhyme, .marquee, .neon, .depth, .tunnel, .flow, .vhs, .film, .glass, .ribbon, .flap, .letter, .fog, .stars, .lava, .neonsign, .vinyl, .lighthouse, .microscope, .ink]
-        case .hype: return loudPart ? [.pop, .echo, .tunnel, .tiles, .letters, .frame, .comic, .vhs, .sticker, .poster, .arcade, .flap, .ribbon, .lava, .neonsign, .vinyl] : [.pop, .letters, .karaoke, .cutout, .comic, .flow, .sticker, .poster, .orbit, .arcade, .flap, .ribbon, .lava, .neonsign, .vinyl, .papercut]
+        case .chill: return calmLooks + [.billboard, .karaoke, .cutout, .flow, .frame, .poster, .orbit, .ribbon, .marquee, .rhyme, .tunnel, .neonsign]
+        case .mid: return [.classic, .marker, .prism, .cuts, .arc, .billboard, .collage, .solo, .rise, .stretch, .drop, .ramp, .warp, .comic, .letters, .karaoke, .cutout, .tiles, .pop, .flow, .poster, .sticker, .glass, .orbit, .ribbon, .flap, .arcade, .lava, .neonsign, .sheet, .frame, .echo, .rhyme, .marquee, .neon, .depth, .tunnel, .film, .stars, .ink]
+        case .hype: return loudPart ? [.cuts, .prism, .solo, .collage, .drop, .stretch, .ramp, .warp, .billboard, .classic, .pop, .echo, .tunnel, .tiles, .letters, .frame, .comic, .sticker, .poster, .arcade, .flap, .ribbon, .lava] : [.cuts, .collage, .solo, .drop, .stretch, .ramp, .warp, .billboard, .rise, .classic, .arc, .pop, .letters, .karaoke, .cutout, .comic, .flow, .sticker, .poster, .orbit, .arcade, .flap, .ribbon, .lava, .neonsign, .papercut]
         }
+    }
+
+    /// Auto puts every look in a shuffled bag and takes them in turn, so all of them come round; the music's mood only
+    /// decides which of the looks still in the bag goes next.
+    private func nextLook(_ dir: LookDirector, reel: Bool) -> Look {
+        if dir.bag.isEmpty { dir.bag = Look.allCases.shuffled() }
+        let fits = pool()
+        let usable = dir.bag.filter { $0 != dir.look && !(reel && $0 == .classic) }
+        let pick = usable.first(where: { fits.contains($0) }) ?? usable.first ?? .classic
+        dir.bag.removeAll { $0 == pick }
+        return pick
     }
 
     /// Accent colour nudged to the feel: softer for chill songs, more saturated for hype ones.
@@ -293,8 +304,8 @@ final class LyricStage: NSView {
             dir.accent = tinted(Self.palette.randomElement() ?? Self.accents.randomElement()!)
             dir.left -= 1
             if dir.left <= 0 {
-                dir.look = pool().filter { $0 != dir.look && !(reel && $0 == .classic) }.randomElement() ?? .classic
-                dir.left = reel ? Int.random(in: 1...2) : Int.random(in: 3...5)
+                dir.look = nextLook(dir, reel: reel)
+                dir.left = reel || Self.tempo == .hype ? Int.random(in: 1...2) : Self.tempo == .chill ? Int.random(in: 4...6) : Int.random(in: 3...4)
             }
         }
         return Self.isShout(cur) ? .classic : dir.look  // shouts keep their own slam
@@ -633,7 +644,7 @@ final class LyricStage: NSView {
                                          accent: director.accent ?? tinted(Self.palette.randomElement() ?? Self.accents.randomElement()!), palette: Self.palette,
                                          reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, history: Array(lineHistory.dropLast()), cover: Self.cover,
                                          speed: Self.tempo == .hype ? Double(min(max(Self.punch, 1.1), 1.3)) : Self.tempo == .chill ? 0.8 : 1.0,
-                                         beat: Self.tempo == .hype ? 0.03 : Self.tempo == .chill ? 0.008 : 0.018, calm: Self.calm, cut: Self.lookChoice == "reel"),
+                                         beat: Self.tempo == .hype ? 0.03 : Self.tempo == .chill ? 0.008 : 0.018, calm: Self.calm, edit: Self.tempo == .hype, cut: Self.lookChoice == "reel"),
                        cur, next, delays, roman: roman, trans: trans, born: born)
             return
         }
@@ -1865,11 +1876,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(stylesItem)
         let looks = NSMenu()
         let curLook = d.string(forKey: "look") ?? "auto"
-        for (title, id) in [("Auto (changes every few lines)", "auto"), ("Reel edit (fast cuts)", "reel")] + Look.allCases.map({ ($0.title, $0.rawValue) }) {
+        let more = NSMenu()
+        for (title, id, core) in [("Auto (rotates through every look)", "auto", true), ("Reel edit (fast cuts)", "reel", true)] + Look.allCases.map({ ($0.title, $0.rawValue, $0.isCore) }) {
             let mi = NSMenuItem(title: title, action: #selector(setLook(_:)), keyEquivalent: "")
             mi.target = self; mi.representedObject = id; mi.state = curLook == id ? .on : .off
-            looks.addItem(mi)
+            (core ? looks : more).addItem(mi)
         }
+        looks.addItem(.separator())
+        let moreItem = NSMenuItem(title: "More looks", action: nil, keyEquivalent: "")
+        moreItem.submenu = more
+        looks.addItem(moreItem)
         let looksItem = NSMenuItem(title: "Lyric look", action: nil, keyEquivalent: "")
         looksItem.submenu = looks
         menu.addItem(looksItem)

@@ -742,6 +742,8 @@ func testSwitches(_ out: URL) -> Never {
     app.set("lyrics", true); check(app.windows.count == screens && app.windows.allSatisfy { !$0.isOpaque }, "lyrics back on alone")
     app.set("lyrics", false); app.set("wallpaper", true); check(app.windows.allSatisfy { $0.isOpaque && $0.pv.pl.player != nil } && app.windows.count == screens, "wallpaper on without lyrics")
     check(NotchApp.url == nil && ToolsApp.url == nil && ToolsApp.state == .missing, "the checks cannot reach the real notch or tools")
+    let ours = URL(fileURLWithPath: "/Applications/Driftlight.app/Contents/Helpers/Driftlight Tools.app")
+    check(ToolsApp.isOurs(URL(fileURLWithPath: ours.path + "/"), ours: ours) && !ToolsApp.isOurs(URL(fileURLWithPath: "/x/build/Driftlight Tools.app"), ours: ours) && !ToolsApp.isOurs(nil, ours: ours), "only the packed tools count")
     let t0 = Date(timeIntervalSince1970: 1000), many = (0..<4).reduce([Date]()) { e, i in ToolsApp.again(e, now: t0 + Double(i)) }
     check(many.count == 4 && ToolsApp.again(many, now: t0 + 100).count == 1, "tools that keep ending are left alone, for a minute")
     check(ToolsApp.state(packed: true, on: true, running: true, original: true) == .waiting && ToolsApp.state(packed: true, on: true, running: false, original: false) == .stopped

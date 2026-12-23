@@ -11,7 +11,15 @@ enum ToolsApp {
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
     static var isOn: Bool { UserDefaults.standard.object(forKey: "tools") as? Bool ?? true }
-    static func running(_ id: String) -> [NSRunningApplication] { NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated } }
+    static func running(_ id: String) -> [NSRunningApplication] {
+        let all = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+        return id == Self.id && url != nil ? all.filter { isOurs($0.bundleURL, ours: url) } : all
+    }
+    static func isOurs(_ copy: URL?, ours: URL?) -> Bool { copy != nil && copy?.standardizedFileURL.path == ours?.standardizedFileURL.path }
+    /// Copies from a build folder have the same identifier. macOS may open one, and it would neither follow nor end with this app.
+    private static var strays: [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated && !isOurs($0.bundleURL, ours: url) }
+    }
 
     enum State: Equatable { case missing, off, waiting, running, stopped }  // waiting = the original Vorssaint is open
     static var state: State { state(packed: url != nil, on: isOn, running: !running(id).isEmpty, original: !running(original).isEmpty) }
@@ -21,8 +29,14 @@ enum ToolsApp {
 
     static func set(_ on: Bool) { UserDefaults.standard.set(on, forKey: "tools"); sync() }
 
-    static func sync() {
+    static func sync(tries: Int = 10) {
         guard let url else { return }
+        let others = strays
+        if !others.isEmpty, tries > 0 {  // two would fight over the mouse and the keys, so ours starts once they are gone
+            others.forEach { $0.terminate() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { sync(tries: tries - 1) }
+            return
+        }
         switch state {
         case .missing: break
         case .running: guardIt()

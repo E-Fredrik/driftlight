@@ -133,6 +133,7 @@ struct LookContext {
     var edit = false       // a fast or high-BPM song: motion on, whip and zoom cuts between lines
     var videoBackdrop = false
     var cut = false        // reel edit: a new look cuts in with a slide, zoom or push instead of a fade
+    var hit: Int?          // a shouted line: the words slam in over the look's scenery, in one of `LookScene.hits` ways
     var arrive = 0.0       // the line shows this much later: a copy of it is still on its way from another screen
     var rest: CGVector?    // another screen has the line: keep the scenery, and let the old line leave this way
 }
@@ -220,16 +221,21 @@ final class LookScene {
 
     // MARK: entry points
 
-    func show(_ look: Look, _ c: LookContext, _ cur: String, _ next: String, _ delays: [Double], roman: String = "", trans: String = "", born: CFTimeInterval, quiet: Bool = false) {
+    static let hits = 4
+    private static func classicKey(_ size: CGSize, _ accent: NSColor) -> String { "classic|\(size)|\(LyricStage.title)|\(accent)" }
+
+    func show(_ scenery: Look, _ c: LookContext, _ cur: String, _ next: String, _ delays: [Double], roman: String = "", trans: String = "", born: CFTimeInterval, quiet: Bool = false) {
+        let look = c.hit == nil ? scenery : .solo  // a hit brings its own type; everything around it stays the look's
         let toks = lyricTokens(cur)
-        let source = look.usesVideo || (c.videoBackdrop && c.mode != .card && videos.nativeSource != nil) ? videos.url : nil
+        let source = scenery.usesVideo || (c.videoBackdrop && c.mode != .card && videos.nativeSource != nil) ? videos.url : nil
         let clipID = source.flatMap(YouTubeClip.id)
         if source == nil || youtube?.id != clipID || (clipID != nil && video != nil) { releaseVideo() }
-        guard look != .classic, (!toks.isEmpty || source != nil || c.rest != nil), c.size.width > c.insets.left + c.insets.right + 100, c.size.height > c.insets.top + c.insets.bottom + 100 else { hide(); return }
-        last = (look, c, cur, next, delays, roman, trans)
+        guard scenery != .classic || c.hit != nil, (!toks.isEmpty || source != nil || c.rest != nil), c.size.width > c.insets.left + c.insets.right + 100, c.size.height > c.insets.top + c.insets.bottom + 100 else { hide(); return }
+        last = (scenery, c, cur, next, delays, roman, trans)
         let eff: Backdrop = source != nil && c.mode == .wallpaper ? .takeover : c.mode
         self.born = born; scale = c.scale; reduce = c.reduce; mode = eff; accent = c.accent; palette = c.palette; self.quiet = quiet
-        cover = c.cover; curLook = look; edit = c.edit && !c.calm && !look.isAlbum && !look.stacks && !look.usesVideo; calm = c.calm; accent2 = otherTone(); rate = calm ? min(c.speed, 1) : c.speed; beatAmp = c.beat; cutOn = c.cut; pulseTargets = []; ribbon = nil; wordBoxes = []; script = look == .letter; chalk = look == .chalk; rounded = look.isCore && look != .marker; outlined = [.neon, .neonsign, .echo].contains(look)
+        hitting = c.hit != nil  // its colours are used as they are
+        cover = c.cover; curLook = look; edit = c.edit && !c.calm && !look.isAlbum && !look.stacks && !look.usesVideo; calm = c.calm; accent2 = otherTone(); rate = calm ? min(c.speed, 1) : c.speed; beatAmp = c.beat; cutOn = c.cut; pulseTargets = []; ribbon = nil; wordBoxes = []; script = look == .letter; chalk = look == .chalk; rounded = look.isCore && look != .marker && c.hit == nil; outlined = [.neon, .neonsign, .echo].contains(look)
 
         let ins = c.insets
         let availW = c.size.width - ins.left - ins.right, availH = c.size.height - ins.top - ins.bottom
@@ -267,9 +273,9 @@ final class LookScene {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let coverID = c.cover.map { Int(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0
-        let sceneID = source.map { "video:" + $0.absoluteString } ?? "\(look.rawValue)|\(coverID)"
-        let key = "\(LyricStage.title)|\(c.reduce)|\(sceneID)|\(eff.rawValue)|\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))"
-        if card == nil || key != cardKey { buildCard(source == nil ? look : .film); cardKey = key }
+        let sceneID = source.map { "video:" + $0.absoluteString } ?? "\(scenery.rawValue)|\(coverID)"
+        let key = scenery == .classic ? Self.classicKey(c.size, c.accent) : "\(LyricStage.title)|\(c.reduce)|\(sceneID)|\(eff.rawValue)|\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))"
+        if card == nil || key != cardKey { buildCard(source == nil ? scenery : .film); cardKey = key }
         shout = LyricStage.isShout(cur)
         feedVideo()
         if toks.isEmpty || playerFrame == CGRect(origin: .zero, size: area.size) {
@@ -298,7 +304,7 @@ final class LookScene {
         }
         if !quiet { phraseIndex = (phraseIndex + 1) % 4 }
         var block: CGFloat = 0
-        switch look {
+        if let hit = c.hit { buildHit(g, hit) } else { switch look {
         case .vinyl, .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence: buildAlbumLine(g, look, toks)
         case .contact: buildPolaroid(g, strip: true)
         case .letters: buildLetters(g)
@@ -362,14 +368,14 @@ final class LookScene {
         case .prism: buildBillboard(g, prism: true)
         case .cuts: buildCuts(g)
         case .classic: break
-        }
-        if !look.usesVideo && look != .cuts && look != .subtitle && !look.isAlbum && !look.stacks && !reduce {
+        } }
+        if c.hit == nil, !look.usesVideo && look != .cuts && look != .subtitle && !look.isAlbum && !look.stacks && !reduce {
             if look.isCore && ![.marker, .arc, .ramp].contains(look) { bend() }
             let bleed = look == .tiles || look == .page  // drawn edge to edge: these only move inside themselves
             let wide = look.fixedLayout && (lively || (look != .marquee && look != .karaoke))  // a calm marquee is an ordinary block of words
             if !bleed { applyZone(g, k: look.isCore ? 1 : 0.8, wide: wide, warped: !look.upright) }
         }
-        if edit && !quiet && !reduce && c.arrive == 0 && ![.ramp, .warp, .cuts, .marker].contains(look) {  // highlight edit: each line whips in from a side
+        if c.hit == nil && edit && !quiet && !reduce && c.arrive == 0 && ![.ramp, .warp, .cuts, .marker].contains(look) {  // highlight edit: each line whips in from a side
             let a = CABasicAnimation(keyPath: "position.x"); a.isAdditive = true; a.fromValue = (Bool.random() ? 1 : -1) * area.width * 0.12; a.toValue = 0
             a.duration = 0.45; a.timingFunction = CAMediaTimingFunction(controlPoints: 0.04, 0.95, 0.12, 1); a.beginTime = born; a.fillMode = .backwards
             phrase.add(a, forKey: "cutIn")
@@ -381,9 +387,9 @@ final class LookScene {
             compose(readings(covered ? cur : roman, trans), in: g, clip: phrase)
             if !quiet {
                 let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0; fade.toValue = 1; fade.duration = c.edit || c.arrive > 0 ? 0.12 : 0.26
+                fade.fromValue = 0; fade.toValue = 1; fade.duration = c.hit != nil ? 0.03 : c.edit || c.arrive > 0 ? 0.12 : 0.26
                 if c.arrive > 0 { fade.beginTime = born + c.arrive; fade.fillMode = .backwards }
-                if c.edit && calm && !reduce && !look.stacks && look != .videoBehind {
+                if c.hit == nil && c.edit && calm && !reduce && !look.stacks && look != .videoBehind {
                     let glide = CABasicAnimation(keyPath: "position.x")
                     glide.isAdditive = true; glide.fromValue = area.width * (phraseIndex%2 == 0 ? 0.025 : -0.025)
                     glide.toValue = 0; glide.duration = 0.29
@@ -424,7 +430,11 @@ final class LookScene {
                 CATransaction.commit()
                 prev = old
             } else if lively && (lastLook == .ramp || lastLook == .warp) { speedOut(old, zoom: lastLook == .warp)
-            } else { fade(old, c.edit ? 0.14 : 0.26) }
+            } else { fade(old, c.hit != nil ? 0.08 : c.edit ? 0.14 : 0.26) }
+        }
+        if c.hit != nil {  // nothing older stands around while it lands
+            keepsakes.forEach { fade($0, 0.1) }; keepsakes = []
+            if let p = prev { fade(p, 0.1) }; prev = nil
         }
         if look == .flow { lastBlock = block }
         line = phrase
@@ -450,7 +460,7 @@ final class LookScene {
     func classicBackdrop(size: CGSize, mode: Backdrop, accent: NSColor, cover: CGImage?, visible: Bool) {
         releaseVideo()
         guard visible, mode == .takeover else { hide(); return }
-        let key = "classic|\(size)|\(LyricStage.title)|\(accent)"
+        let key = Self.classicKey(size, accent)
         guard key != cardKey else { return }
         last = nil; self.mode = mode; self.accent = accent; self.cover = cover
         palette = LyricStage.palette; accent2 = otherTone(); cutOn = false
@@ -500,7 +510,10 @@ final class LookScene {
     /// YouTube's player covers this whole screen, so no lyrics are drawn on it.
     var fillsWithPlayer: Bool { youtube != nil && playerFrame?.size == area.size }
     /// The line on screen, without its readings; nil between lines and on a screen that is resting.
-    var shownLook: Look { curLook }
+    var shownLook: Look { hitting ? .ramp : curLook }  // a hit whips over to the next screen
+    private var hitting = false
+    /// The classic look draws its own lines: one left here by a hit has to go.
+    func clearLine() { if hitting, let l = line { fade(l, 0.14); line = nil; last = nil; hitting = false } }
     var shownLine: CALayer? { card == nil ? nil : line }
 
     private func fade(_ l: CALayer, _ dur: Double) {
@@ -914,7 +927,7 @@ final class LookScene {
                      outline: NSColor? = nil, outlineWidth: CGFloat = 3, mono: Bool = false) -> Txt {
         var color = color
         var isKey = false
-        if !curLook.isAlbum, !palette.isEmpty, let rgb = color.usingColorSpace(.sRGB) {
+        if !curLook.isAlbum, !hitting, !palette.isEmpty, let rgb = color.usingColorSpace(.sRGB) {
             var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
             rgb.getHue(&h, saturation: &sat, brightness: &br, alpha: &al)
             if br > 0.8 && sat < 0.2 {  // white text takes a tint of the cover, and the key word the cover's colour with a highlighter like Classic
@@ -3286,6 +3299,77 @@ final class LookScene {
         }
         if from - now > 0.3 { all.forEach { $0.held = true }; at(from - 0.25, false) }
         if let until { at(until + 0.1, true) }
+    }
+
+    /// A shouted word or two, as big as the screen allows. It moves whatever the calm setting says, that is the point of it, but never with
+    /// Reduce Motion, and nothing flashes: 0 slams down, 1 bursts out of rows of itself, 2 lands letter by letter, 3 hits on a slab of colour.
+    private func buildHit(_ g: CALayer, _ kind: Int) {
+        let text = words.map { $0.uppercased() }, n = CGFloat(words.count), still = reduce || quiet, white = NSColor.white, hot = lighter(accent)
+        let stacked = words.count <= 3, f = flowFit(u * 0.3, maxW: area.width * 0.84, maxH: u * 0.7, weight: .black)
+        let sizes = text.map { fit($0, stacked ? u * min(0.62, 0.8 / n) : f.size, maxW: area.width * 0.86, weight: .black) }, flow = flowSpots(f, centerX: area.width / 2, centerY: area.height / 2)
+        let block = sizes.reduce(0, +) * 0.92
+        var top = area.height / 2 + block / 2
+        func key(_ l: CALayer, _ path: String, _ v: [CGFloat], _ t: [Double], _ dur: Double, _ at: Double, additive: Bool = false) {
+            let a = CAKeyframeAnimation(keyPath: path); a.values = v; a.keyTimes = t.map { NSNumber(value: $0) }; a.duration = dur; a.beginTime = born + at; a.fillMode = .backwards; a.isAdditive = additive
+            a.timingFunctions = v.indices.dropFirst().map { CAMediaTimingFunction(name: $0 == 1 ? .easeIn : .easeOut) }
+            l.add(a, forKey: path + "|hit\(at)")
+        }
+        for i in words.indices where !done(i) {
+            let size = sizes[i], at = start(i), land = at + 0.13
+            let spot = stacked ? CGPoint(x: area.width / 2, y: top - size * 0.46) : flow[i]
+            top -= size * 0.92
+            let w = measure(text[i], size, weight: .black), last = i == words.count - 1
+            let box = CALayer()
+            box.bounds = CGRect(x: 0, y: 0, width: w, height: size); box.position = spot
+            box.shadowColor = NSColor.black.cgColor; box.shadowOpacity = 0.7; box.shadowRadius = size * 0.05; box.shadowOffset = CGSize(width: 0, height: -size * 0.02)
+            g.addSublayer(box)
+            let mid = CGPoint(x: w / 2, y: size / 2)
+            func copy(_ color: NSColor, outline: NSColor? = nil) -> LyricText {
+                let t = txt(text[i], size, color, weight: .black, outline: outline, outlineWidth: 1.6); t.l.position = mid
+                return t.l
+            }
+            if kind == 3 {
+                let slab = CALayer()
+                slab.name = "ornament"; slab.backgroundColor = accent.blended(withFraction: 0.25, of: .black)?.cgColor
+                slab.bounds = CGRect(x: 0, y: 0, width: w + size * 0.34, height: size * 0.94); slab.position = mid; slab.transform = CATransform3DMakeRotation(-0.03, 0, 0, 1)
+                box.addSublayer(slab)
+                if !still { key(slab, "transform.scale.x", [0, 1.12, 1], [0, 0.6, 1], 0.22, at); key(slab, "position.x", [-area.width * 0.3, 0], [0, 1], 0.13, at, additive: true) }
+            }
+            let word = CALayer(); word.frame = box.bounds; box.addSublayer(word)
+            if kind == 2, !still, text[i].count > 1 {
+                for (k, c) in text[i].enumerated() {  // every letter where it stands in the whole word
+                    let before = measure(String(text[i].prefix(k)), size, weight: .black) - 2, own = measure(String(c), size, weight: .black)
+                    let t = txt(String(c), size, last ? hot : white, weight: .black)
+                    t.l.position = CGPoint(x: before + own / 2, y: size / 2); word.addSublayer(t.l)
+                    let when = at + Double(k) * min(0.055, 0.3 / Double(text[i].count))
+                    key(t.l, "transform.scale", [2.6, 0.94, 1.03, 1], [0, 0.45, 0.7, 1], 0.24, when); key(t.l, "opacity", [0, 1], [0, 1], 0.05, when)
+                    key(t.l, "transform.rotation.z", [k % 2 == 0 ? 0.35 : -0.35, 0], [0, 1], 0.11, when, additive: true)
+                }
+            } else { word.addSublayer(copy(kind == 3 || !last ? white : hot)) }
+            guard !still else {
+                if !quiet { appear(box, at) }
+                continue
+            }
+            if kind == 1 {  // the word again above and below, in outline, shooting in from both sides
+                for r in [-2, -1, 1, 2] {
+                    let o = copy(.clear, outline: hot.withAlphaComponent(abs(r) == 1 ? 0.75 : 0.4)); o.name = "bleed"; o.position.y += CGFloat(r) * size * 0.86; o.zPosition = -1
+                    box.insertSublayer(o, at: 0); appear(o, at)
+                    key(o, "position.x", [(r % 2 == 0 ? 1 : -1) * area.width * 0.9, 0], [0, 1], 0.2, at, additive: true)
+                    key(o, "opacity", [1, 1, 0], [0, 0.45, 1], 1.1, at); o.opacity = 0
+                }
+            } else {  // on landing, two outlines of the word are knocked out of it
+                for (k, far) in [1.45, 1.95].enumerated() {
+                    let o = copy(.clear, outline: hot); o.name = "bleed"; o.opacity = 0
+                    box.insertSublayer(o, at: 0)
+                    key(o, "transform.scale", [1, 1, CGFloat(far)], [0, 0.01, 1], 0.55, land + Double(k) * 0.05); key(o, "opacity", [0, 0.8, 0], [0, 0.04, 1], 0.55, land + Double(k) * 0.05)
+                }
+            }
+            if kind != 2 {
+                key(word, "transform.scale", [kind == 0 ? 3 : 1.8, 0.92, 1.05, 1], [0, 0.32, 0.6, 1], 0.4, at); key(word, "opacity", [0, 1], [0, 1], 0.06, at)
+            }
+            key(g, "position.y", [0, -u * 0.02, u * 0.011, -u * 0.005, 0], [0, 0.15, 0.45, 0.75, 1], 0.28, land, additive: true)  // the screen takes the blow, once
+            key(box, "transform.scale", [1, 1.06], [0, 1], min(max(d[i + 1] - d[i], 0.6), 3), land + 0.27)  // held notes keep pressing closer
+        }
     }
 
     /// The whole line on one wide curve across the screen, every word turned to follow it.

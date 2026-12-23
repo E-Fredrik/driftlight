@@ -12,6 +12,7 @@ Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, n
 - **Wallpaper browser.** Search Wallpaper Engine's Steam Workshop with Steam's own filters (genre, type, age rating, resolution), sort it, and see the wallpapers you are subscribed to. Downloading needs Valve's `steamcmd` and a Steam account that owns Wallpaper Engine. Only video and web wallpapers can play on a Mac.
 - **Lyrics across screens.** With two or more touching displays, a line travels over the edge the screens share in its own look and motion, already singing.
 - **Storage page.** Shows what fills "System Data" and lets you delete it piece by piece. Nothing is scanned or deleted until you ask.
+- **Power hits.** Short shouted lines ("RUDE!", "Stop!") slam in at full size over whatever lyric look is on. Off with Reduce Motion or the Looks page switch.
 - **Loop converter.** Turn an image, GIF or video into a seamless loop (`scripts/make-loop.sh`).
 - **Libraries.** Reads the Wallpaper Engine folder format (video and web types only) and can copy wallpapers out of the Wallspace app's local cache.
 - **Lyrics** for Spotify and Music.app, synced through [lrclib.net](https://lrclib.net):

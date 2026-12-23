@@ -115,6 +115,39 @@ func testScenes() -> Bool {
         }
     }
     check(announced.count >= 8, "looks with a next line: \(announced.map(\.rawValue).sorted())")
+    // Shouted lines: recognised, big, and over the scenery the look already had.
+    let wasTempo = LyricStage.tempo, wasTitle = LyricStage.title
+    LyricStage.tempo = .mid; LyricStage.title = "rude"
+    for yes in ["RUDE!", "Rude", "(Rude!)", "Stop!", "Get out!", "NO", "Rude, rude, rude", "비켜!"] { check(LyricStage.isShout(yes), "a shout: \(yes)") }
+    for no in ["", "!", "Ooh", "La la la", "Yeah!", "Walking home tonight", "Hello", "I", "Baby come back to me now!"] { check(!LyricStage.isShout(no), "not a shout: \(no)") }
+    check(LyricStage.isShout("Hello", loud: true) && !LyricStage.isShout("Mmm", loud: true) && !LyricStage.isShout("Hello there", loud: true), "one word in a loud part")
+    check(!LyricStage.isShout("WALKING HOME", capitals: true) && LyricStage.isShout("WALKING HOME"), "a song written in capitals")
+    LyricStage.tempo = .chill; check(!LyricStage.isShout("Rude") && !LyricStage.isShout("Hello", loud: true) && LyricStage.isShout("RUDE!"), "calm songs")
+    LyricStage.tempo = wasTempo; LyricStage.title = wasTitle
+    for look in Look.allCases where !look.usesVideo {
+        for (kind, line) in ["RUDE!", "Get out!", "Unbelievable!", "Stop stop stop stop!"].enumerated() {
+            for (size, mode) in [(CGSize(width: 1512, height: 982), Backdrop.takeover), (CGSize(width: 1080, height: 1920), .wallpaper), (CGSize(width: 1512, height: 982), .card)] {
+              autoreleasepool {
+                let scene = LookScene()
+                scene.host.frame = CGRect(origin: .zero, size: size)
+                var c = LookContext(size: size, insets: NSEdgeInsets(top: 40, left: 0, bottom: 70, right: 0), scale: 1, mode: mode, accent: .systemOrange, palette: [.systemOrange], reduce: kind == 3 && mode == .card, history: [], cover: nil)
+                if look == .classic { scene.classicBackdrop(size: size, mode: mode, accent: .systemOrange, cover: nil, visible: true) } else { scene.show(look, c, "Before that", "", [], born: CACurrentMediaTime()) }
+                let card = scene.host.sublayers?.last
+                c.hit = kind
+                scene.show(look, c, line, "", [], born: CACurrentMediaTime())
+                if look != .classic || mode == .takeover { check(scene.host.sublayers?.last === card, "\(look) \(mode) keeps its scenery under a hit") }
+                let real = descendants(scene.shownLine ?? CALayer()).compactMap { $0 as? LyricText }.filter { $0.name != "bleed" }
+                let boxes = real.map { $0.convert($0.bounds.insetBy(dx: $0.room, dy: $0.room), to: scene.host) }, all = boxes.reduce(CGRect.null) { $0.union($1) }
+                check(real.map(\.text.string).joined().filter(\.isLetter) == line.uppercased().filter(\.isLetter), "\(look) \(mode) hit \(kind) has every letter")
+                check(CGRect(origin: .zero, size: size).contains(all) && all.width > size.width * (mode == .card ? 0.22 : 0.45), "\(look) \(mode) hit \(kind) is big and on the screen: \(all)")
+                scene.retime([0, 0.4, 0.8, 1.2, 1.6].suffix(lyricTokens(line).count + 1))
+                c.hit = nil
+                if look != .classic { scene.show(look, c, "After that", "", [], born: CACurrentMediaTime()); check(scene.shownLook == look && scene.host.sublayers?.last === card, "\(look) \(mode) goes on after a hit") }
+                scene.hide()
+              }
+            }
+        }
+    }
     // Use a real bitmap as the label and exercise narrow and wide display layouts.
     let cover = CGContext(data: nil, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()

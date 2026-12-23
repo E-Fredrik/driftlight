@@ -279,7 +279,7 @@ final class LyricStage: NSView {
     let scene = LookScene()
     private var lineHistory: [String] = [], histTitle = ""
     /// What changes the look: with several screens it is shared, so they all show the same look and accent.
-    final class LookDirector { var look = Look.classic, left = 0, lastCur = "", song = "", videoTurn = 0, accent: NSColor?, bag: [Look] = [] }
+    final class LookDirector { var look = Look.classic, left = 0, lastCur = "", song = "", videoTurn = 0, accent: NSColor?, bag: [Look] = [], hitLine = "", hit: Int?, hits = 0 }
     static let sharedDirector = LookDirector()
     private let ownDirector = LookDirector()
     static var syncScreens = true
@@ -398,11 +398,30 @@ final class LyricStage: NSView {
     static func bare(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter }) }
 
     /// A shout: at most three words that are all capitals ("RUDE!"), or that are the song's title on a song that is not chill.
-    static func isShout(_ line: String) -> Bool {
-        let words = lyricTokens(line).map { $0.text }.filter { !bare($0).isEmpty }
-        guard (1...3).contains(words.count) else { return false }
-        let caps = words.allSatisfy { let l = String($0.filter { $0.isLetter }); return l.count >= 3 && l == l.uppercased() && l != l.lowercased() }
-        return caps || (tempo != .chill && !title.isEmpty && words.allSatisfy { bare($0) == title })
+    /// One word over and over counts as one. `loud`: the music is strong right now, so any single real word hits. `capitals`: the whole song
+    /// is written in capitals, so they say nothing.
+    static func isShout(_ line: String, loud: Bool = false, capitals: Bool = false) -> Bool {
+        let words = lyricTokens(line).map { $0.text }.filter { !bare($0).isEmpty }, kinds = Set(words.map(bare))
+        guard (1...3).contains(words.count) || (kinds.count == 1 && words.count <= 6), let one = kinds.first else { return false }
+        if kinds.count == 1, isSound(one) { return false }
+        if let end = line.trimmingCharacters(in: CharacterSet(charactersIn: " )]\"'”’")).last, "!！".contains(end) { return true }
+        if loud, kinds.count == 1, tempo != .chill { return true }
+        let caps = words.allSatisfy { let l = String($0.filter { $0.isLetter }); return l.count >= 2 && l == l.uppercased() && l != l.lowercased() }
+        return (caps && !capitals) || (tempo != .chill && !title.isEmpty && words.allSatisfy { bare($0) == title })
+    }
+    /// "Ooh", "la la", "mm": sung, but not a word that hits.
+    static func isSound(_ w: String) -> Bool { w != "no" && (["yeah", "yea", "whoa", "woah", "hey", "ayy", "ay"].contains(w) || (Set(w).count <= 2 && Set(w).isSubset(of: Set("ohaumnle")))) }
+    static var powerHits = true
+    /// Which way this line hits, or nil for an ordinary line. Kept by the director, so a redraw and every screen agree.
+    private func powerHit(_ cur: String) -> Int? {
+        let dir = director
+        if dir.hitLine != cur {
+            dir.hitLine = cur
+            let capitals = lineHistory.count >= 6 && lineHistory.filter { $0 == $0.uppercased() && $0 != $0.lowercased() }.count * 2 > lineHistory.count
+            let strong = Self.tempo == .hype || (avgLoud > 0.05 && loud > avgLoud * 1.1)
+            if Self.powerHits, Self.isShout(cur, loud: strong, capitals: capitals) { dir.hit = dir.hits % LookScene.hits; dir.hits += 1 } else { dir.hit = nil }
+        }
+        return dir.hit
     }
     static var punch: CGFloat = 1.15  // how hard hype moves hit; grows with the tempo
     private var sungHype = false  // this line's words snap in as they are sung instead of fading in up front
@@ -728,11 +747,15 @@ final class LyricStage: NSView {
         let born = CACurrentMediaTime()  // `delays` were measured just before this call; build time must not delay the fill
         noteHistory(cur)
         let tempo = Self.automaticTempo ? Self.delivery(delays, tempo: Self.tempo) : Self.tempo
-        let look = pickLook(cur, tempo: tempo)
+        var look = pickLook(cur, tempo: tempo), hit = powerHit(cur)
+        if hit != nil, look.usesVideo, VideoLibrary.shared.url != nil {  // the video plays on; one of its own looks stops dead on a shout
+            hit = nil
+            if VideoLibrary.shared.nativeSource != nil, Self.backdrop != .card { look = .videoFreeze }
+        }
         let accent = (Self.lookChoice == "auto" || Self.lookChoice == "reel" ? director.accent : nil)
             ?? tinted(Self.palette.first ?? Self.accents[Self.title.utf8.count % Self.accents.count])
         let next = roman.isEmpty && trans.isEmpty ? next : ""
-        if look != .classic {  // a whole-scene look draws this line; the classic layers just leave
+        if look != .classic || (hit != nil && rest == nil) {  // a whole-scene look draws this line; the classic layers just leave
             if let old = current {
                 current = nil
                 CATransaction.begin()
@@ -747,10 +770,11 @@ final class LyricStage: NSView {
                                          accent: accent, palette: Self.palette,
                                          reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, history: Array(lineHistory.dropLast()), cover: Self.cover,
                                          speed: tempo == .hype ? Double(min(max(Self.punch, 1.1), 1.3)) : tempo == .chill ? 0.8 : 1.0,
-                                         beat: tempo == .hype ? 0.03 : tempo == .chill ? 0.008 : 0.018, calm: Self.calm || tempo == .chill, edit: tempo == .hype, videoBackdrop: Self.lookChoice == "musicVideo", cut: Self.lookChoice == "reel", arrive: arrive, rest: rest),
+                                         beat: tempo == .hype ? 0.03 : tempo == .chill ? 0.008 : 0.018, calm: Self.calm || tempo == .chill, edit: tempo == .hype, videoBackdrop: Self.lookChoice == "musicVideo", cut: Self.lookChoice == "reel", hit: rest == nil ? hit : nil, arrive: arrive, rest: rest),
                        rest == nil ? cur : "", next, delays, roman: roman, trans: trans, born: born)
             return
         }
+        scene.clearLine()
         scene.classicBackdrop(size: bounds.size, mode: Self.backdrop, accent: accent, cover: Self.cover, visible: !cur.isEmpty)
         if let way = rest {
             guard let old = current else { return }
@@ -1787,6 +1811,7 @@ final class App: NSObject, NSApplicationDelegate {
         updateTempo()
         LyricStage.sweep = flag("sweep", true)
         LyricStage.thump = flag("thump", false)
+        LyricStage.powerHits = flag("powerHits", true)
         LyricStage.lookChoice = d.string(forKey: "look") ?? "auto"
         LyricStage.syncScreens = flag("lookSync", true)
         LookScene.pulseOn = flag("lookBeat", false)
@@ -2049,6 +2074,7 @@ final class App: NSObject, NSApplicationDelegate {
             if on, isOn("lockStill"), let c = current { setLockStill(c) }
         case "roman": lyrics.romanize = on; lyrics.redraw()
         case "thump": LyricStage.thump = on
+        case "powerHits": LyricStage.powerHits = on; lyrics.redraw()
         case "lookBeat": LookScene.pulseOn = on
         case "lookCalm": LyricStage.calm = on; lyrics.redraw()
         case "lookSync": LyricStage.syncScreens = on; lyrics.redraw()

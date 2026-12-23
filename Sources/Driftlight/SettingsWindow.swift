@@ -359,6 +359,7 @@ private struct LooksPage: View {
                     Toggle("Calm motion", isOn: model.flag("lookCalm")).help("No zoom, flicker or spins")
                     Toggle("Pulse to the beat", isOn: model.flag("lookBeat"))
                     Toggle("Shake and thump", isOn: model.flag("thump"))
+                    Toggle("Power hits", isOn: model.flag("powerHits")).help("Short shouted lines like RUDE! slam in big, whatever look is on")
                 }
                 .toggleStyle(.checkbox)
                 if mode != "musicVideo" { picker }
@@ -662,7 +663,7 @@ func testSettingsWindow(_ out: URL) -> Never {
         await click(828, 183); check(app.isOn("roman") == romanWas, "clicking again flips it back")
         await click(60, 590); check(app.panel.window == nil, "clicking Hide window hides it")
         app.panel.show(); await wait(0.5)
-        let keys = ["roman", "sweep", "thump", "lookCalm", "lookBeat", "lookSync", "lyricsJump", "pauseOnBattery", "pauseCovered", "lockLyrics", "wave", "karaokeStrong"]
+        let keys = ["roman", "sweep", "thump", "powerHits", "lookCalm", "lookBeat", "lookSync", "lyricsJump", "pauseOnBattery", "pauseCovered", "lockLyrics", "wave", "karaokeStrong"]
         for k in keys {
             let b = app.panel.model!.flag(k), was = b.wrappedValue
             b.wrappedValue = !was

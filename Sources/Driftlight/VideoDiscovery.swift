@@ -146,8 +146,11 @@ extension VideoDiscovery {
     /// Whole words that say a video is something other than the official one.
     private static let unwanted = ["lyrics", "lyric", "lirik", "letra", "letras", "paroles", "color coded", "live", "tour", "concert", "cover", "reaction", "instrumental", "karaoke", "remix", "audio",
                                    "acoustic", "visualizer", "visualiser", "sped up", "slowed", "nightcore", "fan", "fanmade", "unofficial", "not a mv", "teaser", "trailer", "sampler", "commercial", "premiere",
-                                   "shorts", "dance", "performance", "fancam", "behind", "making", "tutorial", "choreography", "first take", "studio choom", "mcountdown", "m countdown", "music core",
+                                   "shorts", "fancam", "behind", "making", "tutorial", "dance practice", "first take", "studio choom", "mcountdown", "m countdown", "music core",
                                    "inkigayo", "music bank", "show champion", "가사", "歌詞", "歌词"]
+    /// Mostly a stage or a dance room, but some official videos carry them: "Official MV (Performance ver.1)".
+    private static let doubtful = ["dance", "performance", "choreography"]
+    private static let surely = ["official video", "official music video", "official mv", "official m v"]
     private static let official = ["official video", "official music video", "music video", "official mv", "mv", "m v", "뮤직비디오", "ミュージックビデオ"]
 
     private static func says(_ text: String, _ word: String) -> Bool {
@@ -158,28 +161,39 @@ extension VideoDiscovery {
         title.replacing(#/(?i)\s*[(\[](feat|ft|with)\b[^)\]]*[)\]]/#, with: "").replacing(#/(?i)\s+-\s+[^-]*\b(remaster(ed)?|version|edit|mix)\b.*$/#, with: "")
     }
 
+    /// Players and YouTube can write one title in two scripts: "Super" is "손오공" there. Only believed when another result names both.
+    private static func alsoCalled(_ name: String, title: String, artist: String, rows: [String]) -> Bool {
+        let known = Set((artist + " official music video mv m v").split(separator: " ")), other = name.split(separator: " ").filter { !known.contains($0) }
+        guard name.contains(artist), !other.isEmpty, other.allSatisfy({ !$0.contains(where: \.isASCII) }) else { return false }
+        return rows.contains { row in row != name && says(row, title) && row.contains(artist) && other.allSatisfy { row.contains($0) } }
+    }
+
     /// The official video among YouTube's results, or nil. A row is: id, length, title, channel, verified, views.
     /// The length says little: official videos often have an intro or a story, while lyric videos have exactly the song's length.
     static func rank(_ output: String, song: VideoSong, duration: Double) -> URL? {
         let a = normalized(song.artist), t = normalized(core(song.title)), wanted = normalized(song.title + " " + song.artist)
         guard !a.isEmpty, !t.isEmpty else { return nil }
+        let lines = output.split(separator: "\n"), rows = lines.compactMap { $0.split(separator: "\t", omittingEmptySubsequences: false).dropFirst(2).first.map { normalized(String($0)) } }
         var best: (score: Double, id: String)?
-        for (position, line) in output.split(separator: "\n").enumerated() {
+        for (position, line) in lines.enumerated() {
             let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard f.count >= 4, f[0].range(of: "^[A-Za-z0-9_-]{6,20}$", options: .regularExpression) != nil else { continue }
             let name = normalized(f[2]), channel = normalized(f[3]), length = Double(f[1])
-            guard name.contains(t), name.contains(a) || channel.contains(a) else { continue }
+            guard name.contains(t) || alsoCalled(name, title: t, artist: a, rows: rows), name.contains(a) || channel.contains(a) else { continue }
             if unwanted.contains(where: { (says(name, $0) || says(channel, $0)) && !says(wanted, $0) }) { continue }
+            let labelled = official.contains { says(name, $0) }, sure = surely.contains { says(name, $0) }
+            let doubt = doubtful.contains { says(name, $0) && !says(wanted, $0) }
+            if doubt && !sure { continue }
             let gap = duration > 0 ? length.map { $0 - duration } ?? 0 : 0
-            guard gap > -max(12, duration * 0.12), gap < 110 else { continue }
+            guard gap > -max(12, duration * 0.12), gap < (sure ? 240 : 110) else { continue }  // some official videos are short films
 
-            let labelled = official.contains { says(name, $0) }, own = channel.contains(a) || channel.contains("vevo")
+            let own = channel.contains(a) || channel.contains("vevo")
             let verified = f.count > 4 && f[4] == "True", views = f.count > 5 ? Double(f[5]) ?? 0 : 0
             guard own || (verified && labelled) else { continue }  // a record company's channel is verified, a re-upload's is not
             // A bare title of exactly the song's length is mostly the audio with a still picture, unless very many watched it
             if !labelled, abs(gap) <= 2, views < 1_000_000 { continue }
 
-            let score = (labelled ? 6 : 0) + (own ? 3 : 0) + (verified ? 3 : 0) + log10(max(1, views)) - abs(gap) / 30 - Double(position) * 0.2
+            let score = (labelled ? 6 : 0) + (own ? 3 : 0) + (verified ? 3 : 0) + log10(max(1, views)) - abs(gap) / 30 - Double(position) * 0.2 - (doubt ? 2 : 0)
             if best == nil || score > best!.score { best = (score, f[0]) }
         }
         return best.flatMap { URL(string: "https://www.youtube.com/watch?v=" + $0.id) }

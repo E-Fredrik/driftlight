@@ -329,6 +329,51 @@ private func checkTemporaryMovie(_ check: (Bool, String) -> Void) {
 
 /// Real YouTube results of 2026-12-23: id, length, title, channel, verified, views.
 private let realResults: [(artist: String, title: String, length: Double, want: String?, rows: String)] = [
+    ("SEVENTEEN", "Super", 200, "-GQg25oP0S4", #"""
+    -GQg25oP0S4	213	SEVENTEEN (세븐틴) '손오공' Official MV	HYBE LABELS and SEVENTEEN	NA	311427872
+    MruIgj0yZNE	212	SEVENTEEN Performs 'Super' | #MTVFreshOut	MTV	True	17643229
+    FN-DMzQfU-g	573	SEVENTEEN(세븐틴) ‘손오공’ M/V BEHIND THE SCENES	SEVENTEEN	True	2889713
+    38dIHkJMtHw	234	Super - SEVENTEEN (세븐틴) [Music Bank] | KBS WORLD TV 230428	KBS WORLD TV	True	15843577
+    tFPbzfU5XL4	201	SEVENTEEN Super Lyrics (세븐틴 손오공 가사) (Color Coded Lyrics)	Jaeguchi	True	11947779
+    pS57UX6s-xw	186	SEVENTEEN (세븐틴) 'THUNDER' Official MV	HYBE LABELS and SEVENTEEN	NA	88265333
+    ThI0pBAbFnk	252	SEVENTEEN (세븐틴) 'MAESTRO' Official MV	HYBE LABELS and SEVENTEEN	NA	116459989
+    TiMqP2SU7MA	227	[Choreography Video] SEVENTEEN (세븐틴) - 손오공	SEVENTEEN	True	11680418
+    tD__IlATYZY	233	SEVENTEEN(세븐틴) - Super(손오공) @인기가요 inkigayo 20230430	SBSKPOP X INKIGAYO	NA	9244645
+    gRnuFC4Ualw	200	SEVENTEEN (세븐틴) 'HOT' Official MV	HYBE LABELS and SEVENTEEN	NA	215964847
+    """#),
+    ("SEVENTEEN", "Another Song", 200, nil, #"""
+    -GQg25oP0S4	213	SEVENTEEN (세븐틴) '손오공' Official MV	HYBE LABELS and SEVENTEEN	NA	311427872
+    MruIgj0yZNE	212	SEVENTEEN Performs 'Super' | #MTVFreshOut	MTV	True	17643229
+    FN-DMzQfU-g	573	SEVENTEEN(세븐틴) ‘손오공’ M/V BEHIND THE SCENES	SEVENTEEN	True	2889713
+    38dIHkJMtHw	234	Super - SEVENTEEN (세븐틴) [Music Bank] | KBS WORLD TV 230428	KBS WORLD TV	True	15843577
+    tFPbzfU5XL4	201	SEVENTEEN Super Lyrics (세븐틴 손오공 가사) (Color Coded Lyrics)	Jaeguchi	True	11947779
+    pS57UX6s-xw	186	SEVENTEEN (세븐틴) 'THUNDER' Official MV	HYBE LABELS and SEVENTEEN	NA	88265333
+    ThI0pBAbFnk	252	SEVENTEEN (세븐틴) 'MAESTRO' Official MV	HYBE LABELS and SEVENTEEN	NA	116459989
+    TiMqP2SU7MA	227	[Choreography Video] SEVENTEEN (세븐틴) - 손오공	SEVENTEEN	True	11680418
+    tD__IlATYZY	233	SEVENTEEN(세븐틴) - Super(손오공) @인기가요 inkigayo 20230430	SBSKPOP X INKIGAYO	NA	9244645
+    gRnuFC4Ualw	200	SEVENTEEN (세븐틴) 'HOT' Official MV	HYBE LABELS and SEVENTEEN	NA	215964847
+    """#),
+    ("NewJeans", "OMG", 206, "sVTy_wmn5SU", #"""
+    sVTy_wmn5SU	220	NewJeans (뉴진스) 'OMG' Official MV (Performance ver.1)	HYBE LABELS	True	444088902
+    _ZAgIHmHLdc	394	NewJeans (뉴진스) 'OMG' Official MV	HYBE LABELS	True	44334167
+    dgKui19_rU0	226	NewJeans (뉴진스) 'OMG' Official MV (Performance ver.2)	HYBE LABELS	True	7743804
+    hc32lb0po9U	213	NewJeans 'OMG' Lyrics (뉴진스 OMG 가사) (Color Coded Lyrics)	Jaeguchi	True	23202984
+    7b2Nbr34BW4	233	[단독샷캠4K] 뉴진스 'OMG' 단독샷 별도녹화│NewJeans ONE TAKE STAGE @SBS Inkigayo 230129	SBSKPOP X INKIGAYO	NA	14514857
+    _Xs1ZCMfa2Y	221	NewJeans (뉴진스) 'OMG' Dance Practice	NewJeans	True	28611159
+    1hcdQixxJdA	228	뉴진스(NewJeans) _ OMG | 1theKILLPO | 원더킬포 | 킬포인트 | 퍼포먼스 | Performance | 4K | 민지 하니 다니엘 해린 혜인	1theK Originals - 원더케이 오리지널	True	37874251
+    yKItFB_HPhE	232	OMG - NewJeans (뉴진스) [Music Bank] | KBS WORLD TV 230127	KBS WORLD TV	True	9274723
+    eKZzOcgN4AI	225	NewJeans (뉴진스) 'OMG' Official MV (Performance ver.3)	HYBE LABELS	True	3964091
+    bnG4zMybLBQ	213	NewJeans OMG Easy Lyrics	Lemonade	True	2047839
+    """#),
+    ("NewJeans", "OMG", 206, "_ZAgIHmHLdc", #"""
+    _ZAgIHmHLdc	394	NewJeans (뉴진스) 'OMG' Official MV	HYBE LABELS	True	44334167
+    hc32lb0po9U	213	NewJeans 'OMG' Lyrics (뉴진스 OMG 가사) (Color Coded Lyrics)	Jaeguchi	True	23202984
+    7b2Nbr34BW4	233	[단독샷캠4K] 뉴진스 'OMG' 단독샷 별도녹화│NewJeans ONE TAKE STAGE @SBS Inkigayo 230129	SBSKPOP X INKIGAYO	NA	14514857
+    _Xs1ZCMfa2Y	221	NewJeans (뉴진스) 'OMG' Dance Practice	NewJeans	True	28611159
+    1hcdQixxJdA	228	뉴진스(NewJeans) _ OMG | 1theKILLPO | 원더킬포 | 킬포인트 | 퍼포먼스 | Performance | 4K | 민지 하니 다니엘 해린 혜인	1theK Originals - 원더케이 오리지널	True	37874251
+    yKItFB_HPhE	232	OMG - NewJeans (뉴진스) [Music Bank] | KBS WORLD TV 230127	KBS WORLD TV	True	9274723
+    bnG4zMybLBQ	213	NewJeans OMG Easy Lyrics	Lemonade	True	2047839
+    """#),
     ("ILLIT", "Magnetic", 154, "Vk5-c_v4gMU", #"""
     Vk5-c_v4gMU	189	ILLIT (아일릿) ‘Magnetic’ Official MV	HYBE LABELS	True	386486319
     gCdNHUYP1iE	192	[BE ORIGINAL] ILLIT(아일릿) 'Magnetic' (4K)	STUDIO CHOOM [스튜디오 춤]	True	33746745

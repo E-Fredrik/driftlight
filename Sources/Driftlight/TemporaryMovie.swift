@@ -82,7 +82,7 @@ final class TemporaryMovie: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         let p = Process()
         p.executableURL = ytdlp
         p.arguments = ["--no-playlist", "--no-warnings", "--no-progress", "--socket-timeout", "10", "--max-filesize", "150M",
-                       "-f", "b[ext=mp4][height<=720]/bv*[ext=mp4][height<=720]+ba[ext=m4a]/b[height<=720]", "--merge-output-format", "mp4",
+                       "-f", "bv[ext=mp4][vcodec^=avc1][height<=720]/b[ext=mp4][height<=720]",  // picture only: it plays muted, and needs no merging
                        "-o", folder.appendingPathComponent("current.%(ext)s").path, "--", "https://www.youtube.com/watch?v=" + id]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         p.terminationHandler = { [weak self] proc in

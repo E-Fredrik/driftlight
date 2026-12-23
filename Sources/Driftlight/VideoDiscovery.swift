@@ -1,5 +1,14 @@
 import Foundation
 
+/// A small local log of why a song did or did not get a video (`~/Library/Logs/Driftlight-video.log`, cut at 100 KB, never sent anywhere).
+func videoLog(_ text: String) {
+    let url = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Driftlight-video.log")
+    let line = Data((ISO8601DateFormatter().string(from: Date()) + " " + text + "\n").utf8)
+    if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 100_000 { try? FileManager.default.removeItem(at: url) }
+    if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(line); try? h.close() }
+    else { try? line.write(to: url) }
+}
+
 /// Only accept a track-level match, never the first general search result.
 enum VideoDiscovery {
     typealias Object = [String: Any]
@@ -178,7 +187,9 @@ extension VideoDiscovery {
                 cont.resume(returning: String(decoding: data.prefix(200_000), as: UTF8.self))
             }
         }
-        return rank(output, song: song, duration: duration)
+        let picked = rank(output, song: song, duration: duration)
+        videoLog("youtube search \(song.artist) / \(song.title) length \(Int(duration)): \(output.split(separator: "\n").count) results -> \(picked?.absoluteString ?? "no match")")
+        return picked
     }
 
     private static func catalogSearch(_ song: VideoSong, duration: Double, key: String?) async throws -> URL? {

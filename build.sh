@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
-# Build build/Driftlight.app (ad-hoc signed, menu bar only, no Dock icon).
+# Build build/Driftlight.app (signed with your Apple Development certificate if there is one, else ad-hoc).
 set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release
+# Two projects of their own, not in this repository: the notch and Vorssaint's tools. Packed when they lie beside this folder.
+if [ -x ../Halo/build.sh ]; then ../Halo/build.sh; fi
+if [ -x ../Toolbox/build.sh ]; then ../Toolbox/build.sh; fi
 .build/release/Driftlight --test-glyphs  # stops the build if any lyric letter is cut
 .build/release/Driftlight --test-rhyme  # stops the build if the rhyme matcher breaks
 .build/release/Driftlight --test-scenes
 .build/release/Driftlight --test-video
+.build/release/Driftlight --test-workshop
+.build/release/Driftlight --test-screens
+.build/release/Driftlight --test-storage
 app=build/Driftlight.app
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Driftlight "$app/Contents/MacOS/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Helpers"
+for helper in ../Halo/build/Halo.app "../Toolbox/build/Driftlight Tools.app"; do  # each keeps its own signature
+  if [ -d "$helper" ]; then ditto "$helper" "$app/Contents/Helpers/$(basename "$helper")"; fi
+done
 cat > "$app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -27,5 +37,7 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 <key>NSAudioCaptureUsageDescription</key><string>Draws a frequency wave and measures the tempo of the music playing in Spotify or Music. In karaoke mode it also plays that sound back with the vocals reduced. Nothing is recorded or sent.</string>
 </dict></plist>
 EOF
-codesign --force --sign - "$app"
+# An ad-hoc signature changes on every build, so macOS takes each build for a different app.
+id=$(security find-identity -v -p codesigning | awk '/Apple Development/ && !f {print $2; f=1}')
+codesign --force --sign "${id:--}" "$app"
 echo "built $app"

@@ -62,7 +62,7 @@ enum YouTubeClip {
         let yt,ready=false,sample=null,started=false,ended=false,failed=false;
         function fail(reason){
           if(failed)return;
-          failed=true;ready=false;
+          failed=true;ready=false;document.title='failed';
           const msg=document.createElement('div');
           msg.textContent=reason+' ';
           const link=document.createElement('a');
@@ -88,7 +88,7 @@ enum YouTubeClip {
           yt=new YT.Player('player',{width:'100%',height:'100%',videoId:clip,
             playerVars:{playsinline:1,controls:1,\(captions ? "cc_load_policy:1," : "")origin:'\(origin)'},
             events:{onReady:()=>{ready=true;update();},
-              onStateChange:e=>{if(e.data===0)ended=true;},
+              onStateChange:e=>{if(e.data===0)ended=true;if(e.data===1&&!failed)document.title='playing';},
               onError:e=>fail('YouTube playback unavailable ('+e.data+').')}});
         }
         setTimeout(()=>{if(!ready)fail('YouTube did not load.');},20000);
@@ -104,6 +104,9 @@ final class YouTubePanel: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let panel: NSPanel
     private let web: WKWebView
     private var sample: (Double, CFTimeInterval)?
+    private var state: NSKeyValueObservation?
+    private(set) var playing = false
+    var onPlaying: () -> Void = {}
     var enabled = true { didSet { if enabled != oldValue { sendTime() } } }
 
     init(id: String, parent: NSWindow, frame: CGRect, captions: Bool) {
@@ -121,6 +124,17 @@ final class YouTubePanel: NSObject, WKNavigationDelegate, WKUIDelegate {
         panel.backgroundColor = .black; panel.hasShadow = false
         panel.contentView = web
         web.navigationDelegate = self; web.uiDelegate = self
+        panel.alphaValue = 0.02  // see-through until YouTube really plays: a loading page is a black screen (0 would count as hidden and never start)
+        state = web.observe(\.title) { [weak self] web, _ in
+            DispatchQueue.main.async {
+                guard let self, !self.playing else { return }
+                if web.title == "failed" { if let url = VideoLibrary.shared.url, YouTubeClip.id(url) == self.id { VideoLibrary.shared.failed(url) } }
+                else if web.title == "playing" {
+                    self.playing = true; self.onPlaying()
+                    NSAnimationContext.runAnimationGroup { $0.duration = 0.35; self.panel.animator().alphaValue = 1 }
+                }
+            }
+        }
         place(parent: parent, frame: frame)
         NotificationCenter.default.addObserver(self, selector: #selector(sendTime),
             name: NSWindow.didChangeOcclusionStateNotification, object: panel)
@@ -159,9 +173,10 @@ final class YouTubePanel: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func stop() {
         NotificationCenter.default.removeObserver(self)
+        state = nil; onPlaying = {}
+        panel.orderOut(nil)  // first, so the emptied page is never seen
         web.stopLoading()
         web.loadHTMLString("", baseURL: nil)
-        panel.orderOut(nil)
         panel.contentView = nil
     }
 }

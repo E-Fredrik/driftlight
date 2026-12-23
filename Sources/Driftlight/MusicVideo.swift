@@ -28,9 +28,19 @@ final class VideoScreen {
     private let surface = AVPlayerLayer()
     private var url: URL?
     private(set) var fallback: VideoFallback?
+    /// Set only by looks that draw the video themselves; nothing is copied otherwise.
+    var onFrame: ((VideoFrame) -> Void)? { didSet { tap() } }
+    private(set) var frame: VideoFrame?
+    private var output: AVPlayerItemVideoOutput?
+    private var pull: Timer?
     var position: Double { fallback?.lastFrame ?? player.currentTime().seconds }
     var running: Bool { fallback?.running ?? (player.rate != 0) }
     private var ready: NSKeyValueObservation?
+    private var displayable: NSKeyValueObservation?
+    /// True while there is a real frame to look at. The backdrop stays clear until then, so a loading or finished video never shows as black.
+    private(set) var picture = false { didSet { if picture != oldValue { onPicture(picture) } } }
+    var onPicture: (Bool) -> Void = { _ in }
+    private func checkPicture() { picture = fallback?.hasPicture ?? (!surface.isHidden && surface.isReadyForDisplay) }
     private var sample: (seconds: Double, offset: Double, time: CFTimeInterval)?
     private var seeking = false
     private var generation = 0
@@ -47,6 +57,40 @@ final class VideoScreen {
         surface.player = player
         surface.videoGravity = .resizeAspectFill
         surface.masksToBounds = true
+        surface.isHidden = true
+        displayable = surface.observe(\.isReadyForDisplay) { [weak self] _, _ in DispatchQueue.main.async { self?.checkPicture() } }
+    }
+
+    /// Starts or stops handing out frames, for whichever decoder is running.
+    private func tap() {
+        fallback?.onFrame = onFrame == nil ? nil : { [weak self] in self?.hand(VideoFrame($0)) }
+        guard onFrame != nil, fallback == nil, let item = player.currentItem else {
+            pull?.invalidate(); pull = nil
+            if let output { player.currentItem?.remove(output) }
+            output = nil
+            if onFrame == nil { frame = nil }
+            return
+        }
+        if output.map({ item.outputs.contains($0) }) != true {
+            let fresh = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                                                        kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()])
+            item.add(fresh)
+            output = fresh
+        }
+        guard pull == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self, self.picture, let output = self.output else { return }
+            let now = output.itemTime(forHostTime: CACurrentMediaTime())
+            guard output.hasNewPixelBuffer(forItemTime: now), let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: nil) else { return }
+            self.hand(VideoFrame(buffer))
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pull = timer
+    }
+    private func hand(_ next: VideoFrame?) {
+        guard let next else { return }
+        frame = next
+        onFrame?(next)
     }
 
     static func target(seconds: Double, offset: Double, duration: Double) -> Double? {
@@ -61,12 +105,15 @@ final class VideoScreen {
             url = source
             let item = AVPlayerItem(url: source)
             player.replaceCurrentItem(with: item)
+            tap()
             ready = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                 DispatchQueue.main.async {
                     guard let self, self.player.currentItem === item else { return }
                     if item.status == .failed, let source = self.url {
                         if let decoder = VideoFallback(source), let parent = self.surface.superlayer {
                             self.fallback = decoder
+                            decoder.onPicture = { [weak self] in self?.checkPicture() }
+                            self.tap()
                             self.player.pause()
                             self.surface.isHidden = true
                             decoder.layer.frame = parent.bounds
@@ -96,12 +143,14 @@ final class VideoScreen {
             fallback.sync(sample.seconds + sample.offset + CACurrentMediaTime() - sample.time)
             return
         }
-        guard enabled, let sample, let item = player.currentItem, item.status == .readyToPlay,
+        guard enabled else { player.pause(); return }  // paused: keep the last frame up
+        guard let sample, let item = player.currentItem, item.status == .readyToPlay,
               let t = Self.target(seconds: sample.seconds + CACurrentMediaTime() - sample.time,
                                   offset: sample.offset, duration: item.duration.seconds) else {
             if seeking { generation += 1; seeking = false; player.currentItem?.cancelPendingSeeks() }
             player.pause()
             surface.isHidden = true
+            checkPicture()
             return
         }
         guard !seeking else { return }
@@ -115,20 +164,31 @@ final class VideoScreen {
                     self.seeking = false
                     guard done, self.enabled, self.fallback == nil else { return }
                     self.surface.isHidden = false
+                    self.checkPicture()
                     self.player.play()
                 }
             }
         } else if player.timeControlStatus == .paused { player.play() }
     }
 
+    /// Stop decoding now but keep the last frame up while the scene fades out.
+    func retire() {
+        onPicture = { _ in }
+        onFrame = nil
+        enabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.stop() }
+    }
+
     func stop() {
         generation += 1
         ready = nil; url = nil; sample = nil; seeking = false
+        pull?.invalidate(); pull = nil; output = nil; frame = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         fallback?.pause(); fallback?.layer.removeFromSuperlayer(); fallback = nil
         surface.removeFromSuperlayer()
         surface.isHidden = true
+        checkPicture()
     }
 }
 
@@ -174,6 +234,11 @@ final class VideoLibrary {
         get { defaults.object(forKey: "mvFullYouTubeWallpaper") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "mvFullYouTubeWallpaper") }
     }
+    /// Whether YouTube's own player may appear on the desktop when no local copy could be made.
+    var youTubeDesktop: Bool {
+        get { defaults.object(forKey: "mvYouTubeDesktop") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "mvYouTubeDesktop"); select(song) }
+    }
     var canSearch: Bool {
         if ["auto", "reel"].contains(LyricStage.lookChoice) {
             let disabled = Set(defaults.stringArray(forKey: "autoOff") ?? [])
@@ -182,6 +247,7 @@ final class VideoLibrary {
         return LyricStage.lookChoice == "musicVideo" || Look(rawValue: LyricStage.lookChoice)?.usesVideo == true
     }
     var searching: Bool { discovery != nil }
+    var downloading: Bool { temporary?.downloading == true }
     var hasManual: Bool { song.map { defaults.object(forKey: "mvSource." + $0.id) != nil } ?? false }
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -202,23 +268,33 @@ final class VideoLibrary {
         return matches.count == 1 ? matches[0] : source
     }
 
+    /// What to play when there is no downloaded copy: a file or direct stream as it is, YouTube's player only if allowed.
+    private func play(_ source: URL) {
+        let direct = playbackSource(source)
+        if YouTubeClip.id(direct) != nil, !youTubeDesktop { url = nil; failure = "No local copy (YouTube on the desktop is off)" }
+        else { url = direct }
+    }
+
     private func useMovie(_ source: URL, for track: VideoSong) {
-        if temporaryEnabled, YouTubeClip.id(source) != nil, TemporaryMovie.ytdlp != nil {  // a YouTube link: fetch a small local copy so lyrics can draw over it
+        if temporaryEnabled, YouTubeClip.id(source) != nil, TemporaryMovie.ytdlp != nil {  // a YouTube link: play a local copy, so lyrics can draw over it
+            let own = playbackSource(source)
+            if own.isFileURL { temporary?.clear(); url = own; return }
             let store = temporary ?? TemporaryMovie()
             temporary = store
             if store.source == source, let ready = store.ready, FileManager.default.isReadableFile(atPath: ready.path) { url = ready; return }
             if store.source == source && store.downloading { return }
-            url = playbackSource(source)
+            url = nil  // the wallpaper and lyrics stay as they are until the copy is ready
             store.startYouTube(source) { [weak self] file in
-                guard let self, self.song == track, let file else { return }
-                self.url = file
+                videoLog("download of \(source.absoluteString): \(file == nil ? "failed" : "ready")")
+                guard let self, self.song == track else { return }
+                if let file { self.url = file } else { self.play(source) }
                 self.onMatch()
             }
             return
         }
         guard temporaryEnabled, source.host == "archive.org" else {
             temporary?.clear()
-            url = playbackSource(source)
+            play(source)
             return
         }
         let store = temporary ?? TemporaryMovie()
@@ -247,8 +323,9 @@ final class VideoLibrary {
         offset = defaults.double(forKey: "mvOffset." + track.id)
         if let saved = defaults.url(forKey: "mvSource." + track.id) {
             if !saved.isFileURL || FileManager.default.isReadableFile(atPath: saved.path) {
-                url = playbackSource(saved)
-                guard YouTubeClip.id(saved) != nil, url == saved, temporaryEnabled, online, canSearch else { temporary?.clear(); return }
+                play(saved)
+                guard YouTubeClip.id(saved) != nil, playbackSource(saved) == saved, temporaryEnabled, online, canSearch else { temporary?.clear(); return }
+                url = nil; failure = nil  // look for a local copy first
                 fallbackLink = saved
             } else { failure = "Linked file is missing" }
         }
@@ -256,6 +333,7 @@ final class VideoLibrary {
            let match = track.match(files) {
             temporary?.clear(); url = match; failure = nil; return
         }
+        videoLog("select \(track.artist) / \(track.title): online \(online), canSearch \(canSearch), look \(LyricStage.lookChoice), failure \(failure ?? "none")")
         guard online, canSearch, failure == nil else { return }
         let cacheKey = track.id + "|" + String(duration) + (fallbackLink == nil ? "" : "|manual")
         if let cached = cache[cacheKey] {
@@ -270,9 +348,10 @@ final class VideoLibrary {
                 let found: URL?
                 if manual { found = try await VideoDiscovery.archive(track, duration: length) }
                 else { found = try await VideoDiscovery.search(track, duration: length, key: VideoSearchKey.read()) }
+                videoLog("search done for \(track.title): \(found?.absoluteString ?? "nothing"), cancelled \(Task.isCancelled), same song \(self?.song == track)")
                 guard !Task.isCancelled, let self, self.song == track else { return }
                 self.discovery = nil
-                if found == nil, manual, let link = self.fallbackLink { self.useMovie(link, for: track) }  // no archive copy: fetch the saved YouTube link
+                if found == nil, manual, let link = self.fallbackLink { self.useMovie(link, for: track); self.onMatch() }  // no archive copy: fetch the saved YouTube link
                 if let found {
                     if self.cache.count > 80 { self.cache.removeAll() }
                     self.cache[cacheKey] = found
@@ -280,9 +359,11 @@ final class VideoLibrary {
                     self.onMatch()
                 }
             } catch {
+                videoLog("search error for \(track.title): \(error)")
                 guard !Task.isCancelled, let self, self.song == track else { return }
                 self.discovery = nil
-                if self.url == nil { self.failure = "Online lookup unavailable" }
+                if let link = self.fallbackLink { self.useMovie(link, for: track); self.onMatch() }
+                else if self.url == nil { self.failure = "Online lookup unavailable" }
             }
         }
     }
@@ -314,93 +395,28 @@ final class VideoLibrary {
         guard source == url else { return }
         if source == temporary?.ready, let stream = temporary?.source {
             temporary?.clear()
-            url = stream
+            play(stream)
             onMatch()
         } else if let fallbackLink, source != fallbackLink {
             temporary?.clear()
-            url = fallbackLink
+            play(fallbackLink)
             onMatch()
-        } else { failure = "Could not play this video" }
+        } else { url = nil; failure = "Could not play this video"; onMatch() }
     }
 }
 
 extension App {
-    func addVideoMenu(to menu: NSMenu) {
+    /// One line on where the playing song's video stands.
+    var videoState: String {
         let library = VideoLibrary.shared
-        let sub = NSMenu()
-        func item(_ label: String, _ selector: Selector?, _ value: Any? = nil) {
-            let mi = NSMenuItem(title: label, action: selector, keyEquivalent: "")
-            mi.target = self; mi.representedObject = value
-            sub.addItem(mi)
-        }
-        item("Music videos on", #selector(toggleMusicVideos))
-        sub.items.last?.state = library.enabled ? .on : .off
-        item("Music video mode", #selector(setLook(_:)), "musicVideo")
-        sub.items.last?.state = LyricStage.lookChoice == "musicVideo" ? .on : .off
-        item("Find YouTube and Internet Archive videos automatically", #selector(toggleVideoSearch))
-        sub.items.last?.state = library.online ? .on : .off
-        item("Prefer temporary movies for animated lyrics (150 MB max)", #selector(toggleTemporaryMovies))
-        sub.items.last?.state = library.temporaryEnabled ? .on : .off
-        if let status = library.transferStatus { item(status, nil) }
-        item("YouTube search API key…", #selector(setSearchKey))
-        item("Full screen YouTube with available captions", #selector(toggleFullYouTube))
-        sub.items.last?.state = library.fullYouTube ? .on : .off
-        sub.addItem(.separator())
-        if let track = library.song {
-            item(track.artist + " • " + track.title, nil)
-            item(library.failure ?? library.url.flatMap(YouTubeClip.id).map { "YouTube • " + $0 } ?? library.url?.lastPathComponent ?? (library.searching ? "Searching…" : library.canSearch ? "No matching video" : "Pick Auto or a video look to search"), nil)
-            if let url = library.url, let id = YouTubeClip.id(url) {
-                item("Open on YouTube", #selector(openYouTube(_:)), id)
-            }
-            item(library.url.flatMap(YouTubeClip.id) != nil ? "Choose local video for lyric overlay…" : "Choose video for this song…", #selector(chooseVideo(_:)), track.id)
-            item("Link YouTube or video URL…", #selector(linkVideoURL))
-            if library.hasManual { item("Forget manual selection", #selector(forgetVideo)) }
-            if library.url != nil {
-                item(String(format: "Video timing  %+.2f s", library.offset), nil)
-                for step in [-5.0, -0.25, 0, 0.25, 5.0] {
-                    item(step == 0 ? "Reset timing" : String(format: "Shift video by %+.2f s", step), #selector(shiftVideo(_:)), step)
-                }
-            }
-        } else { item("Play a song with lyrics enabled to link a video", nil) }
-        sub.addItem(.separator())
-        item("Choose music video folder…", #selector(chooseVideo(_:)))
-        item("Refresh video matches", #selector(rescanVideos))
-        if let folder = library.folder {
-            item(folder.lastPathComponent, nil)
-            item("Stop matching folder", #selector(clearVideoFolder))
-        }
-        let entry = NSMenuItem(title: "Music videos", action: nil, keyEquivalent: "")
-        entry.submenu = sub
-        menu.addItem(entry)
+        if !library.enabled { return "Music videos are off" }
+        if let failure = library.failure { return failure }
+        if let url = library.url { return YouTubeClip.id(url) == nil ? "Playing a local copy" : "Playing from YouTube" }
+        return library.searching ? "Searching…" : library.downloading ? "Downloading a local copy…"
+            : library.canSearch ? "No matching video" : "Pick Music video mode, or tick a video look in Auto"
     }
 
-    @objc func openYouTube(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? String, let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    @objc func toggleMusicVideos() {
-        VideoLibrary.shared.enabled.toggle()
-        reloadVideos()
-    }
-
-    @objc func toggleTemporaryMovies() {
-        VideoLibrary.shared.temporaryEnabled.toggle()
-        reloadVideos()
-    }
-
-    @objc func toggleFullYouTube() {
-        VideoLibrary.shared.fullYouTube.toggle()
-        reloadVideos()
-    }
-
-    @objc func toggleVideoSearch() {
-        VideoLibrary.shared.online.toggle()
-        reloadVideos()
-    }
-
-    @objc func linkVideoURL() {
+    func linkVideoURL() {
         guard let track = VideoLibrary.shared.song else { return }
         let alert = NSAlert()
         alert.messageText = "Link video for " + track.title
@@ -417,11 +433,9 @@ extension App {
         reloadVideos()
     }
 
-    @objc func chooseVideo(_ sender: NSMenuItem) {
+    func chooseVideo(directory: Bool) {
         let library = VideoLibrary.shared
-        let directory = sender.representedObject == nil
         let song = library.song
-        guard directory || song?.id == sender.representedObject as? String else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = directory; panel.canChooseFiles = !directory
         panel.allowsMultipleSelection = false
@@ -439,13 +453,12 @@ extension App {
         lyrics.redraw()
     }
 
-    @objc func rescanVideos() { VideoLibrary.shared.refreshSearch(); reloadVideos() }
-    @objc func clearVideoFolder() { VideoLibrary.shared.setFolder(nil); reloadVideos() }
-    @objc func forgetVideo() {
+    func rescanVideos() { VideoLibrary.shared.refreshSearch(); reloadVideos() }
+    func clearVideoFolder() { VideoLibrary.shared.setFolder(nil); reloadVideos() }
+    func forgetVideo() {
         if let song = VideoLibrary.shared.song { VideoLibrary.shared.link(nil, to: song); reloadVideos() }
     }
-    @objc func shiftVideo(_ sender: NSMenuItem) {
-        guard let step = sender.representedObject as? Double else { return }
+    func shiftVideo(_ step: Double) {
         let library = VideoLibrary.shared
         library.adjust(step == 0 ? 0 : library.offset + step)
         lyrics.syncVideo()
@@ -483,7 +496,7 @@ private enum VideoSearchKey {
 }
 
 extension App {
-    @objc func setSearchKey() {
+    func setSearchKey() {
         let alert = NSAlert()
         alert.messageText = "YouTube Data API v3 key"
         alert.informativeText = "Direct YouTube searches use your Google API quota. Driftlight stores the key in Keychain. Save an empty field to remove it and use catalog links only."

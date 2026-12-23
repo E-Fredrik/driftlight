@@ -43,7 +43,7 @@ func testScenes() -> Bool {
                 scene.show(look, context, line, "", [], roman: roman, trans: english, born: CACurrentMediaTime())
                 let layers = descendants(scene.host).compactMap { $0 as? LyricText }
                 let safe = CGRect(x: 0, y: 70, width: size.width, height: size.height - 110)
-                let originals = layers.filter { $0.superlayer?.name != "readings" }
+                let originals = layers.filter { $0.superlayer?.name != "readings" && $0.name != "bleed" }
                 if look == .arcade {
                     check(descendants(scene.host).contains { $0.name == "pixelWord" && $0.contents != nil }, "pixel lyric")
                 } else {
@@ -114,6 +114,47 @@ func testScenes() -> Bool {
             scene.retime(times.map { $0-0.5 })
             scene.hide()
         }
+    }
+    // Over the wallpaper a look fills the screen like the takeover: its lyrics travel, and what belongs to the screen stays at the edges.
+    for look in Look.allCases where look != .classic && !look.usesVideo && !look.stacks && look != .subtitle && look != .cuts {
+        for mode in [Backdrop.wallpaper, .takeover] {
+            autoreleasepool {
+                let scene = LookScene(), size = CGSize(width: 1512, height: 982)
+                scene.host.frame = CGRect(origin: .zero, size: size)
+                let c = LookContext(size: size, insets: NSEdgeInsets(top: 38, left: 0, bottom: 70, right: 0), scale: 1, mode: mode, accent: .systemPink,
+                                    palette: [], reduce: false, history: [], cover: nil)
+                var spots: [CGRect] = []
+                for n in 0..<8 {
+                    scene.show(look, c, "Walking home \(n)", "", [], born: CACurrentMediaTime())
+                    let phrase = descendants(scene.host).last { $0.name == "phrase" }!
+                    var box = CGRect.null
+                    for l in descendants(phrase) where (l as? LyricText)?.text.string.lowercased() == "walking" && l.name != "bleed" || l.name == "pixelWord" {
+                        box = box.union(l.convert(l.bounds, to: scene.host))
+                    }
+                    if !box.isNull { spots.append(box) }
+                    guard look == .arcade else { continue }
+                    let hud = descendants(scene.host).last { $0.name == "hud" }!, parts = (hud.sublayers ?? []).map { $0.convert($0.bounds, to: scene.host) }
+                    check(parts.map(\.minX).min()! < size.width * 0.05 && parts.map(\.maxX).max()! > size.width * 0.95, "arcade score not at the edges, \(mode)")
+                    check(!parts.contains { $0.intersects(box) }, "arcade lyric over the score, \(mode)")
+                }
+                let xs = spots.map(\.midX), ys = spots.map(\.midY)
+                if let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() {
+                    check(max((x1 - x0) / size.width, (y1 - y0) / size.height) > 0.1, "\(look) \(mode) lyrics stay in one place")
+                } else { check([.letters, .cutout, .terminal, .flap].contains(look), "\(look) \(mode) word not found") }  // drawn letter by letter
+                scene.hide()
+            }
+        }
+    }
+    do {  // giant words that are not on screen yet must not hold pictures: this look once took 600 MB
+        let scene = LookScene(), size = CGSize(width: 1800, height: 1169)
+        scene.host.frame = CGRect(origin: .zero, size: size)
+        let c = LookContext(size: size, insets: NSEdgeInsets(top: 38, left: 0, bottom: 70, right: 0), scale: 2, mode: .wallpaper, accent: .systemPink,
+                            palette: [], reduce: false, history: [], cover: nil)
+        scene.show(.solo, c, "Walking home in the rain again tonight", "", (0...7).map { Double($0) * 0.4 }, born: CACurrentMediaTime())
+        let drawn = descendants(scene.host).compactMap { $0 as? LyricText }.filter { !$0.held }
+        let bytes = drawn.reduce(0) { $0 + $1.bounds.width * $1.contentsScale * $1.bounds.height * $1.contentsScale * 4 }
+        check(bytes < 60_000_000, "solo draws \(Int(bytes / 1_000_000)) MB at once")
+        scene.hide()
     }
     LyricStage.lookChoice = Look.classic.rawValue
     for mode in Backdrop.allCases {

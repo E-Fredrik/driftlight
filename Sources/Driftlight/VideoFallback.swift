@@ -5,6 +5,9 @@ import QuartzCore
 /// A bounded pipe provides backpressure. Never enqueue a backlog of frames on the main thread.
 final class VideoFallback {
     let layer = CALayer()
+    var onPicture: () -> Void = {}  // the layer got its first frame, or was hidden
+    var onFrame: ((CGImage) -> Void)?
+    var hasPicture: Bool { layer.contents != nil && !layer.isHidden }
     private var process: Process?
     private var start: CFTimeInterval?
     private(set) var lastFrame: Double?
@@ -31,8 +34,8 @@ final class VideoFallback {
     deinit { pause() }
 
     func sync(_ seconds: Double) {
-        guard seconds >= 0, seconds.isFinite else { pause(); layer.isHidden = true; return }
-        if let duration, seconds >= duration { pause(); layer.isHidden = true; return }
+        guard seconds >= 0, seconds.isFinite else { pause(); layer.isHidden = true; onPicture(); return }
+        if let duration, seconds >= duration { pause(); layer.isHidden = true; onPicture(); return }
         if let start, abs(CACurrentMediaTime()-start-seconds) < 0.45 { return }
         guard !exhausted else { return }
         pause()
@@ -51,31 +54,35 @@ final class VideoFallback {
             let bytes = 960*540*4
             var index = 0
             defer { try? handle.close() }
-            while task.isRunning {
+            func next() -> Bool {  // false = the movie ended or broke
                 let data = handle.readData(ofLength: bytes)
-                guard data.count == bytes else { break }
+                guard data.count == bytes else { return false }
                 let elapsed = Double(index)/24
                 index += 1
                 let wait = origin + elapsed - CACurrentMediaTime()
                 if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-                if wait < -0.10 { continue }
+                if wait < -0.10 { return true }
                 let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue))
                 guard let provider = CGDataProvider(data: data as CFData),
                       let image = CGImage(width: 960, height: 540, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 3840,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmap, provider: provider,
-                                          decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { break }
+                                          decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return false }
                 DispatchQueue.main.sync {
                     guard let self, self.process === task else { return }
                     CATransaction.begin(); CATransaction.setDisableActions(true)
                     self.layer.contents = image; self.layer.isHidden = false
                     self.lastFrame = seconds + elapsed
                     CATransaction.commit()
+                    self.onPicture()
+                    self.onFrame?(image)
                 }
+                return true
             }
+            while task.isRunning, autoreleasepool(invoking: next) {}  // without the pool every 2 MB frame stays until the movie stops
             let count = index
             DispatchQueue.main.async {
                 guard let self, self.process === task else { return }
-                self.pause(); self.layer.isHidden = true
+                self.pause(); self.layer.isHidden = true; self.onPicture()
                 if count > 0 { self.duration = seconds + Double(count)/24 }
                 else if seconds > 0 { self.duration = seconds }
                 else { self.exhausted = true; VideoLibrary.shared.failed(self.file) }

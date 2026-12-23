@@ -109,6 +109,13 @@ func testMusicVideos(_ file: String?) -> Bool {
     check(library.url == nil && library.offset == 0, "forget selection")
     library.link(URL(string: radio), to: song)
     check(library.url.flatMap(YouTubeClip.id) == "HtWjEHbl0Q4", "old saved radio link")
+    library.youTubeDesktop = false
+    check(library.url == nil && library.failure != nil, "YouTube stays off the desktop when switched off")
+    library.link(direct, to: song)
+    check(library.url == direct, "switch does not affect direct movies")
+    library.link(URL(string: radio), to: song)
+    library.youTubeDesktop = true
+    check(library.url.flatMap(YouTubeClip.id) == "HtWjEHbl0Q4", "YouTube allowed again")
     for mode in Backdrop.allCases {
         for look in [Look.film, .videoPop, .videoFocus] {
             let scene = LookScene(videos: library)
@@ -148,6 +155,15 @@ func testMusicVideos(_ file: String?) -> Bool {
             scene.hide()
         }
     }
+    let old = ["film", "videoPop", "videoFocus", "neon"]
+    check(Set(Look.keepingVideosOff(old)).isSuperset(of: Look.allCases.filter { $0.usesVideo }.map(\.rawValue)), "videos kept out of Auto stay out")
+    check(Look.keepingVideosOff(["film", "neon"]) == ["film", "neon"], "someone with a video look in Auto gets the new ones")
+    let effects = VideoEffects()
+    func flat(_ c: CIColor) -> VideoFrame { VideoFrame(CIContext().createCGImage(CIImage(color: c), from: CGRect(x: 0, y: 0, width: 64, height: 36))!) }
+    let red = effects.colour(flat(CIColor(red: 0.8, green: 0.1, blue: 0.1)))
+    check(red.map { $0.redComponent > $0.blueComponent } == true, "shot colour")
+    check(effects.colour(flat(CIColor(red: 0.82, green: 0.1, blue: 0.12))) == nil, "same shot keeps its colour")
+    check(effects.colour(flat(CIColor(red: 0.1, green: 0.1, blue: 0.8))).map { $0.blueComponent > $0.redComponent } == true, "a cut changes it")
     library.link(nil, to: song)
     if let file {
         let screen = VideoScreen()
@@ -188,6 +204,17 @@ func testMusicVideos(_ file: String?) -> Bool {
         check(initial != nil, "instrumental intro")
         initial?.sync(0.3, offset: 0)
         check(wait { (initial?.position ?? 0) > 0.4 }, "plays behind lyrics")
+        for look in Look.allCases where look.needsCopy {  // looks drawn from the video's own frames
+            scene.show(look, c, "星が降る夜", "", [], roman: "Hoshi ga furu yoru", trans: "A night of falling stars", born: CACurrentMediaTime())
+            check(scene.video === initial, "\(look) keeps the same playback")
+            initial?.sync(0.6, offset: 0)
+            check(wait { initial?.frame != nil }, "\(look) gets frames")
+            let backdrop = scene.host.sublayers?.last?.sublayers?.first?.sublayers?.first
+            let own = look == .videoLetters || look == .videoPanels
+            check(wait { (backdrop?.opacity == 0) == own }, "\(look) backdrop \(own ? "hidden" : "shown")")
+        }
+        scene.show(.film, c, "Back", "", [], born: CACurrentMediaTime())
+        check(initial?.onFrame == nil && initial?.frame == nil, "no frame copies for a plain video look")
         for look in [Look.videoPop, .videoFocus, .film] {
             scene.show(look, c, "星が降る夜", "", [], roman: "Hoshi ga furu yoru", trans: "A night of falling stars", born: CACurrentMediaTime())
             check(scene.video === initial, "continuous playback across looks")

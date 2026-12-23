@@ -2,16 +2,17 @@ import AppKit
 import AVFoundation
 import WebKit
 import IOKit.ps
-import ServiceManagement
 import ImageIO
 import NaturalLanguage
 import Translation
 import SwiftUI
+import SystemData
 
 // MARK: - Library (Wallpaper Engine compatible project.json folders)
 
 struct Item {
     let dir: URL, title: String, type: String, file: String
+    var tags: [String] = []  // genre and age rating, when the project names them
     var fileURL: URL { dir.appendingPathComponent(file) }
 }
 
@@ -33,7 +34,8 @@ enum Library {
         // trust boundary: community project.json must not point outside its own folder
         let base = dir.standardizedFileURL.path + "/"
         guard dir.appendingPathComponent(file).standardizedFileURL.path.hasPrefix(base) else { return nil }
-        return Item(dir: dir, title: j["title"] as? String ?? dir.lastPathComponent, type: type, file: file)
+        return Item(dir: dir, title: j["title"] as? String ?? dir.lastPathComponent, type: type, file: file,
+                    tags: (j["tags"] as? [String] ?? []) + [j["contentrating"] as? String].compactMap { $0 })
     }
 
     static func items() -> [Item] {
@@ -61,6 +63,10 @@ enum Library {
 
 // MARK: - Wallpaper window (one per screen, sits under desktop icons)
 
+extension NSScreen {
+    var displayID: CGDirectDisplayID? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID }
+}
+
 final class PlayerView: NSView {
     override func makeBackingLayer() -> CALayer { AVPlayerLayer() }
     var pl: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -75,7 +81,7 @@ final class WallpaperWindow: NSWindow {
     var item: Item?
     var playing = false
     var covered = false  // an app window fills this screen (only tracked when that setting is on)
-    let home: NSScreen
+    var home: NSScreen
 
     init(screen: NSScreen) {
         home = screen
@@ -117,6 +123,20 @@ final class WallpaperWindow: NSWindow {
         }
     }
 
+    /// Ends playback for good. Closing the window alone leaves the player and its decoder behind.
+    func retire() {
+        playing = false; guardObs = nil
+        looper?.disableLooping(); looper = nil
+        (pv.pl.player as? AVQueuePlayer)?.pause(); (pv.pl.player as? AVQueuePlayer)?.removeAllItems()
+        pv.pl.player = nil
+        web?.removeFromSuperview(); web = nil
+        stage.scene.hide()
+        close()
+    }
+
+    /// Live wallpaper off: only the lyrics are drawn, over the Mac's own desktop picture.
+    func clear() { isOpaque = false; backgroundColor = .clear }
+
     func setPlaying(_ on: Bool) {
         guard on != playing else { return }
         playing = on
@@ -136,6 +156,9 @@ final class WallpaperWindow: NSWindow {
 final class LyricText: CALayer {
     var text = NSAttributedString()
     var room: CGFloat = 0
+    /// No picture while true. A giant word costs 10 MB or more, so words that cannot be seen yet are not drawn.
+    var held = false { didSet { if held { contents = nil } else if oldValue { setNeedsDisplay() } } }
+    private static let mostPixels: CGFloat = 3_000_000  // 12 MB; only words of about 300 points and up reach it
 
     /// `box` is where the text itself goes, in the parent's coordinates.
     convenience init(_ text: NSAttributedString, box: CGRect, align: NSTextAlignment = .left, scale: CGFloat) {
@@ -152,9 +175,9 @@ final class LyricText: CALayer {
         var asc: CGFloat = 0, desc: CGFloat = 0
         _ = CTLineGetTypographicBounds(line, &asc, &desc, nil)
         let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-        room = ceil(size * 0.5 + max(0, ink.maxY - asc, -desc - ink.minY))
-        contentsScale = scale
+        room = ceil(min(size * 0.5, 50 + size * 0.1) + max(0, ink.maxY - asc, -desc - ink.minY))
         frame = box.insetBy(dx: -room, dy: -room)
+        contentsScale = min(scale, max(1, sqrt(Self.mostPixels / max(1, bounds.width * bounds.height))))
         setNeedsDisplay()
     }
     override init() { super.init() }
@@ -164,6 +187,7 @@ final class LyricText: CALayer {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    override func display() { if !held { super.display() } }
     override func draw(in ctx: CGContext) {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
@@ -277,8 +301,9 @@ final class LyricStage: NSView {
     private func nextLook(_ dir: LookDirector, reel: Bool, tempo: Tempo) -> Look {
         let off = Set(UserDefaults.standard.stringArray(forKey: "autoOff") ?? [])
         var allowed = Look.allCases.filter { !off.contains($0.rawValue) }
-        if allowed.isEmpty { allowed = Look.allCases }  // every box unticked: play them all rather than none
+        if allowed.isEmpty { allowed = Look.allCases.filter { !$0.usesVideo } }  // every box unticked: play them all rather than none, but never a video look
         let available = VideoLibrary.shared.url != nil
+        if VideoLibrary.shared.nativeSource == nil { allowed.removeAll { $0.needsCopy } }
         let videoLooks = allowed.filter { $0.usesVideo }
         if available && !videoLooks.isEmpty {
             let choose = dir.videoTurn % 3 == 0
@@ -290,7 +315,7 @@ final class LyricStage: NSView {
             }
         }
         if !available {
-            let alternatives = allowed.filter { !$0.usesVideo || $0 == .film }
+            let alternatives = allowed.filter { !$0.usesVideo }
             if !alternatives.isEmpty { allowed = alternatives }
         }
         dir.bag.removeAll { !allowed.contains($0) }
@@ -320,7 +345,8 @@ final class LyricStage: NSView {
         let dedicated = Self.lookChoice == "musicVideo" && VideoLibrary.shared.url != nil  // a video look with no video is a black screen
         if Self.lookChoice != "auto" && !reel && !dedicated {
             let chosen = Look(rawValue: Self.lookChoice) ?? .classic
-            return chosen.usesVideo && VideoLibrary.shared.url == nil ? .classic : chosen
+            if chosen.usesVideo && VideoLibrary.shared.url == nil { return .classic }
+            return chosen.needsCopy && VideoLibrary.shared.nativeSource == nil ? .film : chosen  // YouTube's own player gives no frames to draw with
         }
         let dir = director
         let identity = (VideoLibrary.shared.song?.id ?? Self.title) + "|" + Self.lookChoice + "|" + (VideoLibrary.shared.url?.absoluteString ?? "")
@@ -340,7 +366,10 @@ final class LyricStage: NSView {
                 if dedicated {
                     let order: [Look]
                     if Self.backdrop != .card && VideoLibrary.shared.nativeSource != nil {
-                        order = tempo == .hype ? [.videoPop, .cadence, .videoFocus, .prism, .film] : [.film, .hush, .videoFocus, .tide, .videoPop]
+                        order = tempo == .hype ? [.videoPop, .videoFreeze, .videoPanels, .cadence, .videoLetters, .videoFocus, .videoBehind, .prism, .videoShot, .film]
+                            : [.film, .videoBehind, .hush, .videoShot, .videoLetters, .videoFocus, .tide, .videoPanels, .videoFreeze, .videoPop]
+                    } else if VideoLibrary.shared.nativeSource != nil {
+                        order = Look.allCases.filter { $0.usesVideo }
                     } else {
                         order = tempo == .hype ? [.videoPop, .videoFocus, .film] : [.film, .videoFocus, .videoPop]
                     }
@@ -681,8 +710,14 @@ final class LyricStage: NSView {
         return tempo
     }
 
-    func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "") {
+    private(set) var shownWords: [String] = []  // empty while another screen has the line
+    var shownLine: CALayer? { current ?? scene.shownLine }
+
+    /// `arrive`: the line shows this much later, because its words are flying in from another screen. `rest`: another screen has this line;
+    /// this one keeps the scenery, and its old line leaves in that direction.
+    func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "", arrive: Double = 0, rest: CGVector? = nil) {
         guard let host = layer else { return }
+        shownWords = rest == nil ? lyricTokens(cur).map(\.text) : []
         let born = CACurrentMediaTime()  // `delays` were measured just before this call; build time must not delay the fill
         noteHistory(cur)
         let tempo = Self.automaticTempo ? Self.delivery(delays, tempo: Self.tempo) : Self.tempo
@@ -700,15 +735,28 @@ final class LyricStage: NSView {
                 CATransaction.commit()
             }
             fadeOutWave()
+            if rest != nil, Self.backdrop == .card, !(look.usesVideo && VideoLibrary.shared.url != nil) { scene.hide(); return }  // an empty card would just float there, but one with a video plays on
             scene.show(look, LookContext(size: bounds.size, insets: safeInsets, scale: window?.backingScaleFactor ?? 2, mode: Self.backdrop,
                                          accent: accent, palette: Self.palette,
                                          reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, history: Array(lineHistory.dropLast()), cover: Self.cover,
                                          speed: tempo == .hype ? Double(min(max(Self.punch, 1.1), 1.3)) : tempo == .chill ? 0.8 : 1.0,
-                                         beat: tempo == .hype ? 0.03 : tempo == .chill ? 0.008 : 0.018, calm: Self.calm || tempo == .chill, edit: tempo == .hype, videoBackdrop: Self.lookChoice == "musicVideo", cut: Self.lookChoice == "reel"),
-                       cur, next, delays, roman: roman, trans: trans, born: born)
+                                         beat: tempo == .hype ? 0.03 : tempo == .chill ? 0.008 : 0.018, calm: Self.calm || tempo == .chill, edit: tempo == .hype, videoBackdrop: Self.lookChoice == "musicVideo", cut: Self.lookChoice == "reel", arrive: arrive, rest: rest),
+                       rest == nil ? cur : "", next, delays, roman: roman, trans: trans, born: born)
             return
         }
         scene.classicBackdrop(size: bounds.size, mode: Self.backdrop, accent: accent, cover: Self.cover, visible: !cur.isEmpty)
+        if let way = rest {
+            guard let old = current else { return }
+            current = nil
+            fadeOutWave()
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.24)
+            CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { old.position.x += way.dx * bounds.width * 0.06; old.position.y += way.dy * bounds.height * 0.06 }
+            old.opacity = 0
+            CATransaction.commit()
+            return
+        }
         // fast songs cut between lines with a swoosh: the old line flies off one way while the new one rushes in behind it
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var swoosh = -1
@@ -755,7 +803,7 @@ final class LyricStage: NSView {
         if zi == lastZone { zi = (zi + 1) % Self.zones.count }
         lastZone = zi
         let z = shout ? Zone(x: 0.5, y: 0.52, align: .center) : Self.zones[zi]
-        let maxW = bounds.width * (Self.backdrop == .wallpaper ? 0.46 : shout ? 0.78 : z.align == .center ? 0.6 : 0.42)
+        let maxW = bounds.width * (shout ? 0.78 : z.align == .center ? 0.6 : 0.42)
         let longest = words.indices.max { words[$0].count < words[$1].count }
         let scale = window?.backingScaleFactor ?? 2
         let lineH = ceil(size * 1.18), gap = size * 0.28
@@ -833,7 +881,7 @@ final class LyricStage: NSView {
         g.bounds = CGRect(x: 0, y: 0, width: W, height: H)
         // stay clear of the menu bar and the Dock: the wallpaper window covers the whole screen under them
         let m = 40 * k, ins = safeInsets
-        let maxHeight = (bounds.height - ins.top - ins.bottom - 2*m) * (Self.backdrop == .wallpaper ? 0.40 : 0.86)
+        let maxHeight = (bounds.height - ins.top - ins.bottom - 2*m) * 0.86
         let fit = max(0.01, min(1, maxHeight / max(H, 1), (bounds.width - ins.left - ins.right - 2*m) / max(W, 1)))
         g.transform = CATransform3DMakeScale(fit, fit, 1)
         let xLo = W * fit / 2 + ins.left + m, xHi = bounds.width - W * fit / 2 - ins.right - m
@@ -904,6 +952,11 @@ final class LyricStage: NSView {
         let nextLayer = subtitle(nextA, y: 0, height: nextH)
         host.addSublayer(g)
         current = g
+        if arrive > 0 {
+            let wait = CABasicAnimation(keyPath: "opacity")
+            wait.fromValue = 0; wait.toValue = 1; wait.duration = 0.12; wait.beginTime = born + arrive; wait.fillMode = .backwards
+            g.add(wait, forKey: "arrive")
+        }
         CATransaction.commit()
         showWave(under: g.frame, color: accent)
 
@@ -1468,6 +1521,10 @@ final class Lyrics {
     /// Grey covers give one near-white colour.
     static func palette(from data: Data) -> [NSColor]? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        return palette(of: img)
+    }
+
+    static func palette(of img: CGImage) -> [NSColor]? {
         let n = 32
         var px = [UInt8](repeating: 0, count: n * n * 4)
         let ok = px.withUnsafeMutableBytes { buf -> Bool in
@@ -1650,12 +1707,13 @@ struct TranslationPrep: View {
     }
 }
 
-final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class App: NSObject, NSApplicationDelegate {
     let d = UserDefaults.standard
     var windows: [WallpaperWindow] = []
     var current: Item?
-    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    lazy var panel = SettingsWindow(self)
     let lyrics = Lyrics()
+    let relay = ScreenRelay()
     let lockOverlay = LockOverlay()
     var locked = false { didSet {
         guard locked != oldValue else { return }
@@ -1670,12 +1728,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var prepWindow: NSWindow?
     func flag(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
 
-    func applicationWillTerminate(_ n: Notification) { VideoLibrary.shared.select(nil) }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { StorageCenter.shared.holdsQuit { sender.reply(toApplicationShouldTerminate: true) } } ? .terminateLater : .terminateNow
+    }
+    func applicationWillTerminate(_ n: Notification) { VideoLibrary.shared.select(nil); MainActor.assumeIsolated { Workshop.shared.stop() } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         TemporaryMovie().clear()
-        status.button?.image = NSImage(systemSymbolName: "play.rectangle.fill", accessibilityDescription: "Driftlight")
-        let m = NSMenu(); m.delegate = self; status.menu = m
+        if !UserDefaults.standard.bool(forKey: "videoLooks2") {  // once: whoever keeps videos out of Auto keeps the newer video looks out too
+            UserDefaults.standard.set(true, forKey: "videoLooks2")
+            if let off = UserDefaults.standard.stringArray(forKey: "autoOff") { UserDefaults.standard.set(Look.keepingVideosOff(off), forKey: "autoOff") }
+        }
+        SideList.save(SettingsPage.sections, .driftlight)
+        panel.install(); panel.listen()
+        if !Self.startedAtLogin { panel.show() }
 
         let ws = NSWorkspace.shared.notificationCenter
         for (name, v) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
@@ -1688,13 +1754,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (name, v) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
             dnc.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in self?.locked = v; self?.refresh() }
         }
+        dnc.addObserver(forName: Notification.Name("dev.driftlight.select"), object: nil, queue: .main) { [weak self] n in  // Halo's moods
+            if let it = Library.items().first(where: { $0.dir.lastPathComponent == n.object as? String }) { self?.select(it) }
+        }
         let nc = NotificationCenter.default
         nc.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.checkCovered() }
         }
         nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
-        nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.rebuild() }
+        nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.screensChanged() }
         powerSrc = IOPSNotificationCreateRunLoopSource({ ctx in
             let me = Unmanaged<App>.fromOpaque(ctx!).takeUnretainedValue()
             DispatchQueue.main.async { me.refresh() }
@@ -1725,8 +1794,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lyrics.onLine = { [weak self] c, nx, d, r, tr in
             guard let self else { return }
             let all = self.flag("lyricsAll", true)
-            self.windows.forEach { if !$0.covered && (all || $0.home == NSScreen.screens.first) { $0.setLyric(c, nx, d, r, tr) } }
+            let open = self.windows.filter { !$0.covered && (all || $0.home == NSScreen.screens.first) }
+            let turns = open.filter { !$0.stage.scene.fillsWithPlayer }  // YouTube's own full screen player leaves no room for lyrics there
+            if !c.isEmpty, self.isOn("lyricsJump"), ScreenRelay.connected(turns.map(\.home.frame)) {
+                open.forEach { w in if !turns.contains(w) { w.setLyric(c, nx, d, r, tr) } }
+                self.relay.show(c, nx, d, r, tr, on: turns.map { .init(id: $0.home.displayID ?? 0, frame: $0.home.frame, stage: $0.stage) })
+            } else { open.forEach { $0.setLyric(c, nx, d, r, tr) } }
             self.lockOverlay.setLyric(c, nx)
+            DistributedNotificationCenter.default().postNotificationName(Notification.Name("dev.driftlight.line"), object: c, userInfo: nil, deliverImmediately: true)  // Halo's notch
         }
         if flag("lyrics", true) { lyrics.start(); lyrics.syncNow() }
 
@@ -1766,13 +1841,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         current = all.first { $0.dir.lastPathComponent == saved } ?? all.first
         rebuild()
         watchCovered()
-        if let c = current, flag("lockStill", true) { setLockStill(c) }  // was only done on menu pick, so a fresh launch never set it
+        NotchApp.sync()
+        ToolsApp.watch()
+        MainActor.assumeIsolated { StorageCenter.shared.start() }
+        if let c = current, flag("lockStill", true), isOn("wallpaper") { setLockStill(c) }  // was only done on menu pick, so a fresh launch never set it
+    }
+
+    /// macOS sends "screen parameters changed" for far more than a new display: an HDR video in our own YouTube
+    /// player ramps the brightness headroom and sends over 200 of them in two seconds (HDR in other apps sends us none). Rebuilding for each one left the desktop black, so only a new layout rebuilds.
+    func screensChanged() {
+        let screens = NSScreen.screens
+        guard screens.count != windows.count || zip(screens, windows).contains(where: { $0.frame != $1.frame || $0.displayID != $1.home.displayID }) else {
+            for (s, w) in zip(screens, windows) { w.home = s }
+            return
+        }
+        rebuild()
     }
 
     func rebuild() {
-        windows.forEach { $0.stage.scene.hide(); $0.close() }
-        windows = NSScreen.screens.map(WallpaperWindow.init)
-        if let c = current { windows.forEach { $0.show(c) } }
+        windows.forEach { $0.retire() }
+        windows = isOn("wallpaper") || isOn("lyrics") ? NSScreen.screens.map(WallpaperWindow.init) : []
+        if !isOn("wallpaper") { windows.forEach { $0.clear() } } else if let c = current { windows.forEach { $0.show(c) } }
         checkCovered()
         refresh()
         if flag("lyrics", true) { lyrics.redraw() }  // the new screens' stages start empty
@@ -1831,7 +1920,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard changed else { return }
         refresh()
-        if uncovered { lyrics.redraw() }
+        if uncovered || isOn("lyricsJump") { lyrics.redraw() }  // the covered screen may have had the line: another one takes it
     }
 
     /// Listen to the player only while it plays, the wallpaper is visible and the wave is switched on.
@@ -1839,7 +1928,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard #available(macOS 14.2, *) else { return }
         // karaoke is sound, not wallpaper: it keeps going when the screen is covered, locked or saving power
         let karaoke = flag("karaoke", false) && playerPlaying && !asleep
-        let wave = flag("wave", true) && !(!windows.isEmpty && windows.allSatisfy(\.covered)) && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let wave = flag("wave", true) && windows.contains { !$0.covered } && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
         if !karaoke && !(playerPlaying && wave) {
             (tap as? AudioTap)?.stop()
@@ -1895,7 +1984,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func select(_ it: Item) {
         current = it; d.set(it.dir.lastPathComponent, forKey: "current")
-        windows.forEach { $0.show(it) }
+        if isOn("wallpaper") { windows.forEach { $0.show(it) } }
         refresh()
         if flag("lockStill", true) { setLockStill(it) }
     }
@@ -1924,158 +2013,60 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: menu
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let all = Library.items()
-        if all.isEmpty { menu.addItem(withTitle: "No wallpapers yet", action: nil, keyEquivalent: "").isEnabled = false }
-        for it in all {
-            let mi = NSMenuItem(title: it.title, action: #selector(pick(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = it.dir.lastPathComponent
-            mi.state = it.dir == current?.dir ? .on : .off
-            menu.addItem(mi)
-        }
-        menu.addItem(.separator())
-        toggle(menu, "Pause on battery power", "pauseOnBattery", false)
-        toggle(menu, "Pause when a maximized or full screen app covers it", "pauseCovered", false)
-        if #available(macOS 14.2, *) {
-            toggle(menu, "Karaoke mode (reduce vocals)", "karaoke", false)
-            toggle(menu, "Karaoke: remove more vocals (thinner music)", "karaokeStrong", true)
-        }
-        toggle(menu, "Show lyrics", "lyrics", true)
-        toggle(menu, "Romanize lyrics (pinyin, romaji)", "roman", true)
-        toggle(menu, "Translate lyrics to English", "translate", true)
-        toggle(menu, "Fill inside words as they are sung", "sweep", true)
-        toggle(menu, "Shake and thump lyrics to the beat", "thump", false)
-        toggle(menu, "Frequency wave (listens to the music player)", "wave", true)
-        toggle(menu, "Pulse looks to the beat", "lookBeat", false)
-        toggle(menu, "Calm look motion (no zoom, flicker or spins)", "lookCalm", true)
-        if NSScreen.screens.count > 1 {
-            toggle(menu, "Same look on every screen", "lookSync", true)
-            toggle(menu, "Lyrics on every screen (off: main screen only)", "lyricsAll", true)
-        }
-        let styles = NSMenu()
-        for (title, id) in [("Automatic (by tempo)", "auto"), ("Chill", "chill"), ("Balanced", "mid"), ("Hype", "hype")] {
-            let mi = NSMenuItem(title: title, action: #selector(setStyle(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = id; mi.state = (d.string(forKey: "style") ?? "auto") == id ? .on : .off
-            styles.addItem(mi)
-        }
-        let stylesItem = NSMenuItem(title: "Animation style", action: nil, keyEquivalent: "")
-        stylesItem.submenu = styles
-        menu.addItem(stylesItem)
-        addVideoMenu(to: menu)
-        let looks = NSMenu()
-        let curLook = d.string(forKey: "look") ?? "auto"
-        let more = NSMenu()
-        for (title, id, core) in [("Auto (rotates through every look)", "auto", true), ("Music video mode", "musicVideo", true), ("Reel edit (fast cuts)", "reel", true)] + Look.allCases.map({ ($0.title, $0.rawValue, $0.isCore) }) {
-            let mi = NSMenuItem(title: title, action: #selector(setLook(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = id; mi.state = curLook == id ? .on : .off
-            (core ? looks : more).addItem(mi)
-        }
-        looks.addItem(.separator())
-        let moreItem = NSMenuItem(title: "More looks", action: nil, keyEquivalent: "")
-        moreItem.submenu = more
-        looks.addItem(moreItem)
-        let looksItem = NSMenuItem(title: "Lyric look", action: nil, keyEquivalent: "")
-        looksItem.submenu = looks
-        menu.addItem(looksItem)
-        let autoMenu = NSMenu()
-        let autoOff = Set(d.stringArray(forKey: "autoOff") ?? [])
-        for (title, id) in [("Tick all", "+all"), ("Untick all", "-all")] {
-            let mi = NSMenuItem(title: title, action: #selector(setAutoAll(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = id
-            autoMenu.addItem(mi)
-        }
-        autoMenu.addItem(.separator())
-        for l in Look.allCases {
-            let mi = NSMenuItem(title: l.title, action: #selector(toggleAutoLook(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = l.rawValue; mi.state = autoOff.contains(l.rawValue) ? .off : .on
-            autoMenu.addItem(mi)
-        }
-        let autoItem = NSMenuItem(title: "Looks played by Auto", action: nil, keyEquivalent: "")
-        autoItem.submenu = autoMenu
-        menu.addItem(autoItem)
-        let backs = NSMenu()
-        let curBack = d.string(forKey: "backdrop") ?? "takeover"
-        for b in Backdrop.allCases {
-            let mi = NSMenuItem(title: b.title, action: #selector(setBackdrop(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = b.rawValue; mi.state = curBack == b.rawValue ? .on : .off
-            backs.addItem(mi)
-        }
-        let backsItem = NSMenuItem(title: "Look backdrop", action: nil, keyEquivalent: "")
-        backsItem.submenu = backs
-        menu.addItem(backsItem)
-        let timing = NSMenu()
-        for v in [-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.5] {
-            let title = v == 0 ? "In sync with the player (default)" : String(format: "%.1f s %@", abs(v), v > 0 ? "earlier" : "later")
-            let mi = NSMenuItem(title: title, action: #selector(setOffset(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = NSNumber(value: v); mi.state = abs(lyrics.offset - v) < 0.01 ? .on : .off
-            timing.addItem(mi)
-        }
-        let timingItem = NSMenuItem(title: "Lyric timing", action: nil, keyEquivalent: "")
-        timingItem.submenu = timing
-        menu.addItem(timingItem)
-        for (id, _) in needed.sorted(by: { $0.key < $1.key }) {
-            let name = Locale.current.localizedString(forIdentifier: id) ?? id
-            let mi = NSMenuItem(title: "Download translation language: \(name)…", action: #selector(downloadLanguage(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = id
-            menu.addItem(mi)
-        }
-        toggle(menu, "Lyrics on lock screen", "lockLyrics", true)
-        toggle(menu, "Lock screen shows still frame", "lockStill", true)
-        let login = NSMenuItem(title: "Launch at login", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self; login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
-        menu.addItem(.separator())
-        for (t, a) in [("Import Wallpaper Engine folder…", #selector(importWE)), ("Open library folder", #selector(openLib))] {
-            let mi = NSMenuItem(title: t, action: a, keyEquivalent: ""); mi.target = self; menu.addItem(mi)
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    /// Opened again from Spotlight, Finder or the Launchpad: there is no Dock or menu bar icon to click.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { panel.show(); return false }
+
+    /// A start at login stays silent. The launch event says so; a Mac that just booted counts too, in case the event does not.
+    static var startedAtLogin: Bool {
+        NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+            || CommandLine.arguments.contains("--at-login") || ProcessInfo.processInfo.systemUptime < 120
     }
 
-    func toggle(_ menu: NSMenu, _ title: String, _ key: String, _ def: Bool) {
-        let mi = NSMenuItem(title: title, action: #selector(flip(_:)), keyEquivalent: "")
-        mi.target = self; mi.representedObject = key; mi.state = flag(key, def) ? .on : .off
-        menu.addItem(mi)
-    }
+    // MARK: settings (called by the window)
 
-    @objc func pick(_ s: NSMenuItem) {
-        if let it = Library.items().first(where: { $0.dir.lastPathComponent == s.representedObject as? String }) { select(it) }
-    }
-    @objc func flip(_ s: NSMenuItem) {
-        guard let k = s.representedObject as? String else { return }
-        let def = k != "pauseOnBattery" && k != "thump" && k != "pauseCovered" && k != "karaoke" && k != "lookBeat"  // the toggles that start off
-        d.set(!flag(k, def), forKey: k)
+    static let startsOff: Set = ["pauseOnBattery", "thump", "pauseCovered", "karaoke", "lookBeat"]
+    func isOn(_ k: String) -> Bool { flag(k, !Self.startsOff.contains(k)) }
+
+    func set(_ k: String, _ on: Bool) {
+        guard on != isOn(k) else { return }
+        d.set(on, forKey: k)
         // karaoke learns from the lyrics side whether the player is playing, so the two go together
-        if k == "karaoke", flag(k, def), !flag("lyrics", true) { d.set(true, forKey: "lyrics"); lyrics.start(); lyrics.syncNow() }
-        if k == "lyrics", !flag(k, def) { d.set(false, forKey: "karaoke") }
-        if k == "lyrics" { if flag(k, def) { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() } }
-        if k == "roman" { lyrics.romanize = flag(k, def); lyrics.redraw() }
-        if k == "thump" { LyricStage.thump = flag(k, def) }
-        if k == "lookBeat" { LookScene.pulseOn = flag(k, def) }
-        if k == "lookCalm" { LyricStage.calm = flag(k, def); lyrics.redraw() }
-        if k == "lookSync" { LyricStage.syncScreens = flag(k, def); lyrics.redraw() }
-        if k == "lyricsAll" { windows.forEach { $0.setLyric("", ""); $0.stage.scene.hide() }; lyrics.redraw() }
-        if k == "sweep" { LyricStage.sweep = flag(k, def); lyrics.redraw() }
-        if k == "translate" { lyrics.translate = flag(k, def); lyrics.translateTrack(); lyrics.redraw() }
-        if k == "lockStill", flag(k, def), let c = current { setLockStill(c) }
-        if k == "pauseCovered" { watchCovered() }
+        if k == "karaoke", on, !isOn("lyrics") { set("lyrics", true) }
+        if k == "lyrics", !on { d.set(false, forKey: "karaoke") }
+        switch k {
+        case "lyrics":
+            if on { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() }
+            if !isOn("wallpaper") { rebuild() }  // then the lyrics are the only reason for a window
+        case "wallpaper":
+            rebuild()
+            if on, isOn("lockStill"), let c = current { setLockStill(c) }
+        case "roman": lyrics.romanize = on; lyrics.redraw()
+        case "thump": LyricStage.thump = on
+        case "lookBeat": LookScene.pulseOn = on
+        case "lookCalm": LyricStage.calm = on; lyrics.redraw()
+        case "lookSync": LyricStage.syncScreens = on; lyrics.redraw()
+        case "lyricsJump": lyrics.redraw()
+        case "lyricsAll": windows.forEach { $0.setLyric("", ""); $0.stage.scene.hide() }; lyrics.redraw()
+        case "sweep": LyricStage.sweep = on; lyrics.redraw()
+        case "translate": lyrics.translate = on; lyrics.translateTrack(); lyrics.redraw()
+        case "lockStill": if on, let c = current { setLockStill(c) }
+        case "pauseCovered": watchCovered()
+        default: break
+        }
         refresh()
     }
-    @objc func setStyle(_ s: NSMenuItem) {
-        d.set(s.representedObject as? String, forKey: "style")
+    func setStyle(_ id: String) {
+        d.set(id, forKey: "style")
         updateTempo()
         lyrics.redraw()
     }
-    @objc func toggleAutoLook(_ s: NSMenuItem) {
-        guard let id = s.representedObject as? String else { return }
-        var off = Set(d.stringArray(forKey: "autoOff") ?? [])
-        if off.contains(id) { off.remove(id) } else { off.insert(id) }
+    var autoOff: Set<String> { Set(d.stringArray(forKey: "autoOff") ?? []) }
+    func setAuto(_ look: Look, _ on: Bool) {
+        var off = autoOff
+        if on { off.remove(look.rawValue) } else { off.insert(look.rawValue) }
         d.set(Array(off), forKey: "autoOff")
         resetRotation()
-        if Look(rawValue: id)?.usesVideo == true { rescanVideos() }
-        s.state = off.contains(id) ? .off : .on
+        if look.usesVideo { rescanVideos() }
     }
     func resetRotation() {
         LyricStage.sharedDirector.song = ""
@@ -2083,37 +2074,30 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         LyricStage.sharedDirector.bag = []
         for w in windows { w.stage.resetLocalRotation() }
     }
-    @objc func setAutoAll(_ s: NSMenuItem) {
+    func setAutoAll(_ all: Bool) {
         resetRotation()
-        let all = (s.representedObject as? String) == "+all"
         d.set(all ? [] : Look.allCases.map { $0.rawValue }, forKey: "autoOff")
         rescanVideos()
-        for it in s.menu?.items ?? [] where it.action == #selector(toggleAutoLook(_:)) { it.state = all ? .on : .off }
     }
-    @objc func setLook(_ s: NSMenuItem) {
-        guard let id = s.representedObject as? String else { return }
+    func setLook(_ id: String) {
         d.set(id, forKey: "look")
         LyricStage.lookChoice = id
         if VideoLibrary.shared.url == nil { VideoLibrary.shared.select(VideoLibrary.shared.song) }
-        if (id == "musicVideo" || Look(rawValue: id)?.usesVideo == true) && !flag("lyrics", true) {
-            d.set(true, forKey: "lyrics"); lyrics.start(); lyrics.syncNow()
-        }
+        if (id == "musicVideo" || Look(rawValue: id)?.usesVideo == true) { set("lyrics", true) }
         lyrics.redraw()
     }
-    @objc func setBackdrop(_ s: NSMenuItem) {
-        guard let id = s.representedObject as? String, let b = Backdrop(rawValue: id) else { return }
-        d.set(id, forKey: "backdrop")
+    func setBackdrop(_ b: Backdrop) {
+        d.set(b.rawValue, forKey: "backdrop")
         LyricStage.backdrop = b
         lyrics.redraw()
     }
-    @objc func setOffset(_ s: NSMenuItem) {
-        guard let v = (s.representedObject as? NSNumber)?.doubleValue else { return }
+    func setOffset(_ v: Double) {
         d.set(v, forKey: "lyricOffset")
         lyrics.offset = v
         lyrics.redraw()
     }
-    @objc func downloadLanguage(_ s: NSMenuItem) {
-        guard #available(macOS 15.0, *), let id = s.representedObject as? String, let lang = needed[id] else { return }
+    func downloadLanguage(_ id: String) {
+        guard #available(macOS 15.0, *), let lang = needed[id] else { return }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 110), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Driftlight translation"
         w.isReleasedWhenClosed = false
@@ -2124,12 +2108,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
     }
-    @objc func toggleLogin() {
-        let s = SMAppService.mainApp
-        if s.status == .enabled { try? s.unregister() } else { try? s.register() }
+    var startsAtLogin: Bool { LoginItem.isOn }
+    func setLogin(_ on: Bool) {
+        do { try LoginItem.set(on) }
+        catch { let a = NSAlert(error: error); a.runModal() }
     }
-    @objc func openLib() { NSWorkspace.shared.open(Library.root) }
-    @objc func importWE() {
+    /// Out of the library, into the Trash, so a mistake can be undone in Finder.
+    func trash(_ it: Item) {
+        guard (try? FileManager.default.trashItem(at: it.dir, resultingItemURL: nil)) != nil, it.dir == current?.dir else { return }
+        if let other = Library.items().first { select(other) } else { current = nil; rebuild() }
+    }
+    func openLib() { NSWorkspace.shared.open(Library.root) }
+    func importWE() {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false
         p.message = "Pick the Wallpaper Engine workshop folder (…/workshop/content/431960) or one wallpaper folder"
@@ -2139,7 +2129,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.messageText = "Imported \(r.copied), skipped \(r.skipped)"
         a.informativeText = "Only video and web wallpapers work. Scene and application types are skipped."
         a.runModal()
-        if current == nil { current = Library.items().first; if let c = current { windows.forEach { $0.show(c) }; refresh() } }
+        if current == nil { current = Library.items().first; rebuild() }
     }
 }
 
@@ -2147,8 +2137,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 let args = CommandLine.arguments
 if args.contains("--test-video") { exit(testMusicVideos(args.count > 2 ? args[2] : nil) ? 0 : 1) }
+if args.contains("--test-workshop") {
+    Task.detached { exit(await testWorkshop(online: args.contains("--online")) ? 0 : 1) }
+    RunLoop.main.run()
+}
+if args.contains("--test-storage") {
+    Task.detached { exit(await testStorage(scan: args.contains("--scan")) ? 0 : 1) }
+    RunLoop.main.run()
+}
+if args.contains("--test-screens") { exit(testScreens() ? 0 : 1) }
+if args.count > 2, args[1] == "--film-screens" { exit(filmScreens(args) ? 0 : 1) }
+if args.count > 2, args[1] == "--demo-screens" { demoScreens(args) }
 if args.contains("--test-scenes") { exit(testScenes() ? 0 : 1) }
+if args.count > 1, args[1] == "--photo-looks" { exit(photoLooks(args) ? 0 : 1) }
 if args.contains("--test-glyphs") { exit(testGlyphs() ? 0 : 1) }
+if let i = args.firstIndex(of: "--login") {  // --login [on|off]: change or show "Open at login", run from inside the app bundle
+    do { if args.count > i + 1 { try LoginItem.set(args[i + 1] == "on") } } catch { print("failed: \(error)"); exit(1) }
+    print("open at login:", LoginItem.isOn ? "on" : "off"); exit(0)
+}
 if args.contains("--test-rhyme") { exit(testRhyme() ? 0 : 1) }
 if let i = args.firstIndex(of: "--test-video-search"), args.count > i + 2 {  // --test-video-search <artist> <title> [seconds]: the real yt-dlp search
     let song = VideoSong(artist: args[i + 1], title: args[i + 2])
@@ -2160,7 +2166,19 @@ if let i = args.firstIndex(of: "--test-video-search"), args.count > i + 2 {  // 
     }
     RunLoop.main.run()
 }
+if args.count > 3, args[1] == "--part" {  // --part notch|glow|widgets|stats on|off: the switches of the Notch page, run from inside the app bundle
+    guard NotchApp.url != nil, NotchApp.parts.contains(args[2]) else { print("unknown part, or no notch in this build"); exit(1) }
+    NotchApp.set(args[2], args[3] == "on")
+    RunLoop.main.run(until: Date().addingTimeInterval(3))
+    print(NotchApp.parts.map { "\($0) \(NotchApp.isOn($0) ? "on" : "off")" }.joined(separator: ", ")); exit(0)
+}
+if args.count > 1, args[1] == "--tools" {  // --tools [settings]: what the packed tools are doing, run from inside the app bundle
+    if args.count > 2 { ToolsApp.tell(args[2]); RunLoop.main.run(until: Date().addingTimeInterval(1)) }
+    print("tools:", ToolsApp.state); exit(0)
+}
+if args.count > 2, args[1] == "--test-switches" { testSwitches(URL(fileURLWithPath: args[2])) }
 if args.contains("--test-karaoke") { exit(testKaraoke() ? 0 : 1) }
+if args.count > 2, args[1] == "--test-window" { testSettingsWindow(URL(fileURLWithPath: args[2])) }
 if args.count > 1, args[1] == "--demo-looks" { runLookDemo(args) }
 if args.count > 2, args[1] == "--import" {
     let r = Library.importWE(from: URL(fileURLWithPath: args[2]))
@@ -2169,6 +2187,12 @@ if args.count > 2, args[1] == "--import" {
 }
 let app = NSApplication.shared
 let delegate = App()
+if let i = args.firstIndex(of: "--test-flicker"), args.count > i + 1 {
+    app.setActivationPolicy(.accessory)
+    let check = FlickerCheck()
+    Task { @MainActor in exit(await check.run(delegate, movie: URL(fileURLWithPath: args[i + 1]), page: args.count > i + 2 ? URL(string: args[i + 2]) : nil) ? 0 : 1) }
+    app.run()
+}
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()

@@ -1,6 +1,6 @@
 # Driftlight
 
-A menu bar live wallpaper app for macOS. It plays a looping video (or a web page) under your desktop icons, pauses itself when it should, and can show animated, time-synced lyrics of the song you are playing.
+A live wallpaper app for macOS with one settings window and no Dock icon. It plays a looping video (or a web page) under your desktop icons, pauses itself when it should, and can show animated, time-synced lyrics of the song you are playing.
 
 Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, not a polished release.
 
@@ -9,6 +9,9 @@ Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, n
 - **Live desktop wallpaper.** Hardware-decoded video loops, one window per display. Measured at roughly 1 to 3% CPU while playing on one machine; your numbers will differ.
 - **Power aware.** Pauses when the screen is locked or asleep and in Low Power Mode. An optional setting also pauses on battery.
 - **Lock screen.** macOS gives apps no way to play video there, so Driftlight sets a still frame of the wallpaper as the desktop picture, and the lock screen shows it. This replaces your desktop picture and is not restored on quit; the menu has a toggle.
+- **Wallpaper browser.** Search Wallpaper Engine's Steam Workshop with Steam's own filters (genre, type, age rating, resolution), sort it, and see the wallpapers you are subscribed to. Downloading needs Valve's `steamcmd` and a Steam account that owns Wallpaper Engine. Only video and web wallpapers can play on a Mac.
+- **Lyrics across screens.** With two or more touching displays, words fly over the edge the screens share.
+- **Storage page.** Shows what fills "System Data" and lets you delete it piece by piece. Nothing is scanned or deleted until you ask.
 - **Loop converter.** Turn an image, GIF or video into a seamless loop (`scripts/make-loop.sh`).
 - **Libraries.** Reads the Wallpaper Engine folder format (video and web types only) and can copy wallpapers out of the Wallspace app's local cache.
 - **Lyrics** for Spotify and Music.app, synced through [lrclib.net](https://lrclib.net):
@@ -28,7 +31,7 @@ Full screen takeover keeps the artwork behind the menu bar while fitting lyrics 
 
 ## Music videos
 
-Play a song in Spotify or Music and choose **Music videos** in the menu bar. **Music video mode** keeps the video playing through instrumental passages and rotates between Cinematic film, Video pop and Director’s focus. You can pin one style in **Lyric look** or use the individual checkboxes in **Looks played by Auto**. Auto gives matching videos priority and mixes them with other looks. In Full screen takeover, direct streams and local movies fill the desktop behind the animated lyrics. The picture keeps its aspect ratio and may crop along the edges. Music video mode keeps the same movie running as Film, Video pop and Director’s focus alternate with Hush and Tide or Cadence and Prism. Text over wallpaper switches to full screen when a video look has a movie. The usual wallpaper returns when the look ends. Floating card remains available as an explicit choice.
+Play a song in Spotify or Music and open **Music videos** in the settings window. **Music video mode** keeps the video playing through instrumental passages and rotates between Cinematic film, Video pop and Director’s focus. You can pin one style in **Lyric look** or use the individual checkboxes in **Looks played by Auto**. Auto gives matching videos priority and mixes them with other looks. In Full screen takeover, direct streams and local movies fill the desktop behind the animated lyrics. The picture keeps its aspect ratio and may crop along the edges. Music video mode keeps the same movie running as Film, Video pop and Director’s focus alternate with Hush and Tide or Cadence and Prism. Text over wallpaper switches to full screen when a video look has a movie. The usual wallpaper returns when the look ends. Floating card remains available as an explicit choice.
 
 Driftlight checks your manual selection first, then the top level of your chosen folder, then searches Internet Archive and YouTube links in parallel. TheAudioDB supplies YouTube links without setup. To search YouTube directly, open **Music videos** and enter a YouTube Data API v3 key under **YouTube search API key**. Saving an empty field removes the key from macOS Keychain. Use a filename such as `Artist - Title.mp4` with the same artist and title as the music player. MOV and M4V also work. For an alternate edit, use **Choose video for this song** or **Link YouTube or video URL**. Paste a YouTube watch or share link, a direct HTTPS movie, or a seekable HLS stream.
 
@@ -36,7 +39,7 @@ YouTube links use the official player on the primary display. Radio and playlist
 
 **Prefer temporary movies for animated lyrics** is on by default. Driftlight prioritizes Internet Archive MP4 matches for the same song, including when a YouTube link is saved. The match may be a different edit. Your saved link remains available as a fallback. Turning off this option clears the temporary movie and keeps manual YouTube links on the embedded player.
 
-Only one temporary movie is kept. Downloads stop at 150 MB and check for 5 GB of remaining free space. Incomplete copies are discarded. The current copy is removed on track change, normal quit or the next launch after a crash. If the movie cannot be saved, Driftlight tries streaming it. The storage limit applies to Driftlight’s temporary movie file. YouTube videos stay in the official player.
+Only one temporary movie is kept. Downloads stop at 150 MB and check for 5 GB of remaining free space. Incomplete copies are discarded. The current copy is removed on track change, normal quit or the next launch after a crash. If the movie cannot be saved, Driftlight tries streaming it. The storage limit applies to Driftlight’s temporary movie file. YouTube videos stay in the official player unless `yt-dlp` is installed, which Driftlight then uses for its one temporary copy.
 
 Online matches check artist and title. Archive also checks runtime, as does TheAudioDB when track duration is available. Coverage varies and a match may be an unofficial edit. When no movie is available, lyrics continue over the regular artwork. The music player supplies all audio. If the video has an extra intro, use the positive timing controls to skip ahead in the video. Timing adjustments are saved for each song.
 
@@ -46,6 +49,8 @@ Online matches check artist and title. Archive also checks runtime, as does TheA
 - Swift toolchain (Xcode) to build
 - `ffmpeg` for the loop converter and optional local video fallback when the native decoder fails
 - Python 3 for the Wallspace importer
+- `steamcmd` (`brew install --cask steamcmd`) for Workshop downloads, optional
+- `yt-dlp` for temporary copies of YouTube videos, optional
 
 ## Build and run
 
@@ -54,7 +59,9 @@ Online matches check artist and title. Archive also checks runtime, as does TheA
 open build/Driftlight.app
 ```
 
-The app is ad-hoc signed and lives in the menu bar. Pick a wallpaper from its menu.
+The build signs with your Apple Development certificate if there is one, and ad-hoc otherwise. Open the settings window with Control+Option+D, or by opening the app again.
+
+The Notch, Menu bar and Tools pages belong to two companion apps that are not in this repository. `build.sh` packs them when they lie beside this folder, and those pages do nothing without them.
 
 ## Add wallpapers
 
@@ -72,6 +79,7 @@ Wallspace clears its cache daily, and only wallpapers you have downloaded there 
 
 Music video discovery is on by default. When a video look is enabled and local matching fails, Driftlight queries Internet Archive and TheAudioDB with the artist and title. With a saved YouTube link and temporary movies enabled, Driftlight queries Internet Archive for the song even when the link is playable. If configured, automatic discovery also searches YouTube directly with your API key. Turn off **Find YouTube and Internet Archive videos automatically** under **Music videos** to stop those searches. Linked files, direct URLs and timing offsets are saved in local preferences. Choose **Forget manual selection** to remove a link. Remote playback contacts the video host. Linking a YouTube video loads the YouTube player and contacts Google even if automatic discovery is off.
 
+- Workshop: browsing reads Steam's public pages. Your own list is read from Steam's page after you sign in there, and `steamcmd` asks for the password in Terminal. Driftlight never reads or stores the password, only the account name.
 - Lyrics: the track name, artist and length are sent to lrclib.net to find lyrics.
 - Frequency wave and tempo: the app taps the audio of Spotify or Music only (macOS asks for System Audio Recording permission). It is analysed in memory and never stored or sent. Turn it off in the menu.
 - Album colors: the cover image is fetched from Spotify's image host (`scdn.co`) only.
@@ -93,4 +101,4 @@ Not affiliated with Wallspace, Wallpaper Engine, Spotify, Apple or lrclib.net. L
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). `Sources/SystemData/Vendor` is from macos-sysdata 0.3.7, also MIT, with its own [licence file](Sources/SystemData/Vendor/LICENSE.txt).

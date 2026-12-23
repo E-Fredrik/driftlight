@@ -41,7 +41,7 @@ YouTube links use the official player on the primary display. Radio and playlist
 
 Only one temporary movie is kept. Downloads stop at 150 MB and check for 5 GB of remaining free space. Incomplete copies are discarded. The current copy is removed on track change, normal quit or the next launch after a crash. If the movie cannot be saved, Driftlight tries streaming it. The storage limit applies to Driftlight’s temporary movie file. YouTube videos stay in the official player unless `yt-dlp` is installed, which Driftlight then uses for its one temporary copy.
 
-Online matches check artist and title. Archive also checks runtime, as does TheAudioDB when track duration is available. Coverage varies and a match may be an unofficial edit. When no movie is available, lyrics continue over the regular artwork. The music player supplies all audio. If the video has an extra intro, use the positive timing controls to skip ahead in the video. Timing adjustments are saved for each song.
+With `yt-dlp` installed, Driftlight looks on YouTube first and only takes what looks like the official video: labelled as one or on the artist's own channel, never a lyric video, live cut, dance practice or re-upload. When there is none, it tries Internet Archive and TheAudioDB. Online matches check artist and title. Archive also checks runtime, as does TheAudioDB when track duration is available. Coverage varies and a match may be an unofficial edit. When no movie is available, lyrics continue over the regular artwork. The music player supplies all audio. If the video has an extra intro, use the positive timing controls to skip ahead in the video. Timing adjustments are saved for each song.
 
 ## Requirements
 

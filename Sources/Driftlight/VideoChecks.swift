@@ -262,9 +262,14 @@ func testMusicVideos(_ file: String?) -> Bool {
     let rick = VideoSong(artist: "Rick Astley", title: "Never Gonna Give You Up")
     check(VideoDiscovery.rank(rows, song: rick, duration: 213)?.absoluteString == "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "YouTube search picks the official video, not a lyric or TV cut")
     check(VideoDiscovery.rank(rows, song: rick, duration: 400) == nil, "YouTube search rejects a different length")
-    let h2h = ["n7kFRxFIPrI\t224\tHearts2Hearts 하츠투하츠 'STYLE' MV\tSMTOWN", "NLjMZJKMOIc\t219\tHearts2Hearts 하츠투하츠 'STYLE' Dance Practice\tHearts2Hearts",
-               "Mt0rKB7o8YA\t210\tHearts2Hearts - STYLE (Lyrics)\t7clouds K-pop", "z14Z86oQ-1E\t234\t[Teenieping X Hearts2Hearts] 'STYLE’ MV @hearts2hearts.official\tTeeniepingTV"].joined(separator: "\n")
+    let h2h = ["n7kFRxFIPrI\t224\tHearts2Hearts 하츠투하츠 'STYLE' MV\tSMTOWN\tTrue\t85473093", "NLjMZJKMOIc\t219\tHearts2Hearts 하츠투하츠 'STYLE' Dance Practice\tHearts2Hearts\tTrue\t7010709",
+               "Mt0rKB7o8YA\t210\tHearts2Hearts - STYLE (Lyrics)\t7clouds K-pop\tNA\t298921", "z14Z86oQ-1E\t234\t[Teenieping X Hearts2Hearts] 'STYLE’ MV @hearts2hearts.official\tTeeniepingTV\tNA\t12158180"].joined(separator: "\n")
     check(VideoDiscovery.rank(h2h, song: VideoSong(artist: "Hearts2Hearts", title: "Style"), duration: 224)?.absoluteString == "https://www.youtube.com/watch?v=n7kFRxFIPrI", "Hearts2Hearts Style finds the SMTOWN MV, not the collab or dance practice")
+    for r in realResults {
+        let got = VideoDiscovery.rank(r.rows, song: VideoSong(artist: r.artist, title: r.title), duration: r.length)?.absoluteString
+        check(got == r.want.map { "https://www.youtube.com/watch?v=" + $0 }, "official video of \(r.artist), \(r.title): got \(got ?? "none")")
+    }
+    check(VideoDiscovery.core("Song (feat. X) - Remastered 2011") == "Song" && VideoDiscovery.core("Anti-Hero") == "Anti-Hero" && VideoDiscovery.core("Style (Taylor's Version)") == "Style (Taylor's Version)", "titles without extras")
     print("video checks, failures", failures)
     return failures == 0
 }
@@ -321,3 +326,127 @@ private func checkTemporaryMovie(_ check: (Bool, String) -> Void) {
         check(rejected && !store.downloading && removed(), "no YouTube download")
     } catch { check(false, "temporary movie test \(error)") }
 }
+
+/// Real YouTube results of 2026-12-23: id, length, title, channel, verified, views.
+private let realResults: [(artist: String, title: String, length: Double, want: String?, rows: String)] = [
+    ("ILLIT", "Magnetic", 154, "Vk5-c_v4gMU", #"""
+    Vk5-c_v4gMU	189	ILLIT (아일릿) ‘Magnetic’ Official MV	HYBE LABELS	True	386486319
+    gCdNHUYP1iE	192	[BE ORIGINAL] ILLIT(아일릿) 'Magnetic' (4K)	STUDIO CHOOM [스튜디오 춤]	True	33746745
+    uex8GXGqZv8	161	ILLIT Magnetic Easy Lyrics	Lemonade	True	5861431
+    6KIuzXYR16Y	167	ILLIT (아일릿) ‘Magnetic’ Dance Practice (Fix Ver.)	ILLIT	True	41868664
+    fUtT_Fja0YM	183	Magnetic - ILLIT (아일릿) [Music Bank] | KBS WORLD TV 240405	KBS WORLD TV	True	7749015
+    PFHDkQgGfFI	161	ILLIT - Magnetic (Lyrics)	7clouds K-pop	NA	1292507
+    yuOPNwfvfC4	187	ILLIT (아일릿) ‘Magnetic’ @GLITTERDAY IN SEOUL	ILLIT	True	5960193
+    ohVNJ2gxsmo	238	ILLIT - Magnetic / THE FIRST TAKE	THE FIRST TAKE	NA	7678769
+    """#),
+    ("Shawn Mendes", "When You're Gone", 166, "tp4fUH2E8uc", #"""
+    tp4fUH2E8uc	182	Shawn Mendes - When You're Gone	Shawn Mendes	True	51649883
+    f4qo8lafchw	172	Shawn Mendes - When You're Gone (Official Fan Video)	Shawn Mendes	True	829287
+    SmDKmhTU2IA	173	Shawn Mendes - When You're Gone (Lyric Video)	Shawn Mendes	True	2148145
+    PNh2ga1wF_Y	189	When You're Gone (Acoustic Video)	Shawn Mendes	True	5250091
+    6THINTPNiP8	174	Shawn Mendes - When You’re Gone (Lyrics)	Dan Music	True	4131314
+    F8_seZxv8B8	183	When You're Gone - Shawn Mendes - Wonder World Tour 2022 - Seattle, WA	travelsoccerkid1	NA	183701
+    -5ZZDOQTo5c	99	Exclusive 1st look at Shawn Mendes' 'When You're Gone' music video l GMA	Good Morning America	True	13517
+    fKZZP0NSByk	598	When You’re Gone Premiere Event (Presented By Bose)	Shawn Mendes	True	467665
+    """#),
+    ("Lahar", "Fallout", 185, nil, #"""
+    GH5L5W__pbE	186	Lahar - Fallout (Official Audio)	Lahar	True	2111
+    GkuTj7ZSULU	186	Fallout	Lahar	True	2311
+    UYDVQWDW1lU	212	Lahar - Bad at Getting Over It (Official Audio)	Lahar	True	15672
+    5NIhjjzPS7o	188	Lahar - do u think about me? (Official Audio)	Lahar	True	413269
+    18BXgNxXo3E	182	Lahar - Needed You (More Than You Needed Me) (Lyric Video)	Lahar	True	3515
+    cjLiE25gHIA	184	Lahar - I Would Die (Official Audio)	Lahar	True	40135
+    O0xry1tC_jg	175	Lahar - Lie To Me (Official Audio)	Lahar	True	5342
+    HSnhkoWpTzY	240	Lahar - Somebody Else (Official Audio)	Lahar	True	1378
+    """#),
+    ("Hearts2Hearts", "Style", 184, "n7kFRxFIPrI", #"""
+    n7kFRxFIPrI	224	Hearts2Hearts 하츠투하츠 'STYLE' MV	SMTOWN	True	85473093
+    NLjMZJKMOIc	219	Hearts2Hearts 하츠투하츠 'STYLE' Dance Practice	Hearts2Hearts	True	7010709
+    Mt0rKB7o8YA	210	Hearts2Hearts - STYLE (Lyrics)	7clouds K-pop	NA	298921
+    FGBwQeD2FpY	283	'최초 공개' Hearts2Hearts - STYLE #엠카운트다운 EP.893 | Mnet 250619 방송	Mnet K-POP	True	9110775
+    vOdWFF_1U2A	234	[MOVE TO PERFORMANCE] Hearts2Hearts(하츠투하츠) - STYLE (4K)	M2	True	7383216
+    z14Z86oQ-1E	234	[Teenieping X Hearts2Hearts] 'STYLE’ MV @hearts2hearts.official	TeeniepingTV	NA	12158180
+    A_fPVw22gRI	230	[#음중풀캠] Hearts2Hearts (하츠투하츠) – STYLE FullCam | 쇼! 음악중심 | MBC250628 | ENG/JPN Lyrics	MBCkpop	True	703113
+    VtHBuYF5jI8	271	'OPENING PERFORMANCE/4K' Hearts2Hearts - STYLE | M COUNTDOWN X MEGA CONCERT | #MCOUNTDOWN EP.931 ...	Mnet K-POP	True	1111292
+    """#),
+    ("Hearts2Hearts", "RUDE!", 180, "F7sGJVUrkjQ", #"""
+    F7sGJVUrkjQ	216	Hearts2Hearts 하츠투하츠 'RUDE!' MV	SMTOWN and Hearts2Hearts	NA	177913973
+    zQ-XkGm0zvI	1430	약간 무서운 인형 느낌쓰 내가 널 잡아먹었다악!!! (^❯⩊❮^)⟆.✦ ݁˖ | Hearts2Hearts 하츠투하츠 ’RUDE!’ MV BH2ND #1	Hearts2Hearts	True	504937
+    UZ2Z1w7TRds	1761	고백해! 고백해! 고백해! (｡•̀ ,•̀)~✩ | Hearts2Hearts 하츠투하츠 ’RUDE!’ MV BH2ND #2	Hearts2Hearts	True	501942
+    i8c1SXtMr2k	21	Hearts2Hearts 하츠투하츠 'RUDE!' Mood Sampler #CARMEN #카르멘	Hearts2Hearts	True	540680
+    gQrM7MiidfU	204	(Full Focused) Hearts2Hearts(하츠투하츠) 'RUDE!' (4K) | STUDIO CHOOM ORIGINAL	STUDIO CHOOM [스튜디오 춤]	True	3808473
+    QttkpndZXoI	25	Hearts2Hearts 하츠투하츠 'RUDE!' Mood Sampler #STELLA #스텔라	Hearts2Hearts	True	303389
+    c330ov8bsxI	229	Hearts2Hearts(하츠투하츠) 'RUDE!' (4K) | STUDIO CHOOM ORIGINAL	STUDIO CHOOM [스튜디오 춤]	True	18669130
+    OMyCbdH3KTY	26	Hearts2Hearts 하츠투하츠 'RUDE!' Mood Sampler #JUUN #주은	Hearts2Hearts	True	265379
+    """#),
+    ("Rick Astley", "Never Gonna Give You Up", 213, "dQw4w9WgXcQ", #"""
+    dQw4w9WgXcQ	214	Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)	Rick Astley	True	1848989625
+    5SZYz7lZRRI	213	Rick Astley - Never Gonna Give You Up (Official Music Video) (1987)	Super Top Songs	NA	200236
+    EbklhzhLzPo	204	Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)	MrUndefeatd	NA	184
+    LQ4w9xiHkrY	212	Rick Astley - Never Gonna Give You Up [Remastered In 4K] (Official Music Video)	Enjoy it🤍	NA	27692
+    7FwDP17XPlk	214	Rick Astley - Never Gonna Give You Up	Amazing Lyrics	True	1409781
+    LM8dsLtUs2A	213	Rick Astley - Never Gonna Give You Up (Official Music Video)	Rick Astley	NA	593
+    1-AltLENQGg	213	Rick Astley - Never Gonna Give You Up (Remastered 4K 60fps,AI)	MusRest	NA	34007
+    XGxIE1hr0w4	234	Never Gonna Give You Up | Rick Astley Rocks New Year's Eve - BBC	BBC	True	5865924
+    """#),
+    ("YOASOBI", "アイドル", 213, "ZRtdQ81jPUQ", #"""
+    ZRtdQ81jPUQ	226	YOASOBI「アイドル」 Official Music Video	YOASOBI and Echoes	True	707425791
+    RzXTe-QfWTw	293	YOASOBI「アイドル」(Idol) from 『YOASOBI ARENA TOUR 2023 "電光石火"』2023.6.4@さいたまスーパーアリーナ	YOASOBI and Echoes	True	100849869
+    IvMFMA89Yi8	336	YOASOBI「アイドル」from『劇場版YOASOBI 5th ANNIVERSARY DOME LIVE 2024 "超現実"』	YOASOBI and Echoes	True	33173168
+    tXkDWLq0FuY	214	アイドル【YOASOBI】【推しの子／我推的孩子】【中日翻譯】	Shiroi	NA	1216932
+    wxNhlCeB9WE	214	YOASOBI - Idol「アイドル」Lyrics Video [Kan/Rom/Eng] Oshi no Ko (推しの子) OP	mimanimi	NA	14803797
+    ZwGT1vZ-uaw	289	YOASOBI「アイドル」 (Official Music Video)	Zeus Lyrics	NA	5634
+    z-VswRPT2Hs	214	【歌詞付き】アイドル / YOASOBI【高音質】	Ne MUSIC	NA	1239175
+    PgBvV9ofjmA	91	【OSHI NO KO】 Non-Credit Opening	TVアニメ【推しの子】公式チャンネル	NA	54161496
+    """#),
+    ("Taylor Swift", "Blank Space", 231, "e-ORhEE9VVg", #"""
+    e-ORhEE9VVg	273	Taylor Swift - Blank Space	Taylor Swift	True	3902008230
+    Ew6mlFD6wpo	232	Taylor Swift - Blank Space (Taylor's Version) (Music Video 4K)	Swift Leaks Backup	NA	44486
+    PqlwecUBrYs	232	Taylor Swift – Blank Space (Lyrics)	Latin City	True	16536653
+    gir8BEqAutk	237	Taylor Swift - Blank Space (Taylor's Version) (Lyric Video)	Taylor Swift	True	29421220
+    qMWF8s2QnKc	232	Taylor Swift - Blank Space (Official Video)	CISUM -THE BEST MUSIC	NA	20435
+    gmBWziHtstQ	236	Taylor Swift - Blank Space (Taylor’s Version) (4K 60FPS) (Official Video)	AIUpscalia	NA	19419
+    2mIBS3fHp6A	232	Taylor Swift - Blank Space (Audio)	Taylor Swift Audios	NA	3549883
+    q4YpnOYqKrQ	221	Taylor Swift & Justin Bieber – Blank Space | Office Music Video	Vynpop	NA	39045
+    """#),
+    ("The Weeknd", "Blinding Lights", 200, "4NRXx6U8ABQ", #"""
+    4NRXx6U8ABQ	263	The Weeknd - Blinding Lights (Official Video)	The Weeknd	True	1095796177
+    fHI8X4OXluQ	204	The Weeknd - Blinding Lights (Official Audio)	The Weeknd	True	888471872
+    XwxLwG2_Sxk	200	The Weeknd - Blinding Lights (Lyrics)	7clouds	True	159313615
+    BwX8OS4cegU	201	The Weeknd - Blinding Lights (Lyrics)	7clouds Indie	NA	1867369
+    ozSQPSnQOSQ	204	The Weeknd "Blinding Lights" (Music Video)	Pop Stars Inc.	NA	25174104
+    ewfdRy5jfF8	199	The Weeknd - Blinding Lights (Live On The 2020 MTV VMAs)	The Weeknd	True	51381588
+    GeUGGyNA6B8	221	The Weeknd - Blinding Lights  - Vintage Dance Choreography - Roberto F	Roberto Formentini	NA	58809705
+    MlMwMSd-mUY	200	Blinding Lights - The Weeknd | Lirik Terjemahan	MyLyricsBahasa	NA	15257
+    """#),
+    ("Joji", "Glimpse of Us", 233, "NgsWGfUlwJI", #"""
+    NgsWGfUlwJI	235	Joji - Glimpse of Us (Official Video)	Joji	True	80950762
+    FvOpPeKSf_4	234	Joji -  Glimpse of Us	88rising	True	231388342
+    _x3UltzBxjw	234	Joji - Glimpse Of Us	LatinHype	NA	51874772
+    TPiLu7_5NGU	235	Joji – Glimpse of Us | Lirik Lagu Terjemahan	Indolirik	True	3441964
+    xuGaLIleROI	234	Joji - Glimpse of Us (Lyrics)	7clouds	True	21782596
+    hBoo-spgfhI	277	JOJI - GLIMPSE OF US - VERSI SUNDA (INDONESIAN VERSION) | VIRAL TIKTOK	LUQ MUSIC	NA	2404191
+    QulfX3LYxMQ	242	Joji - Glimpse of Us (Unofficial Video)	Ari Elgharsi	NA	120823
+    y3xJPmONNpM	236	keshi - Glimpse of Us (Live Performance) | Vevo	keshi	True	5538346
+    """#),
+    ("NewJeans", "Ditto", 185, "V37TaRdVUQY", #"""
+    pSUydWEqKwE	334	NewJeans (뉴진스) 'Ditto' Official MV (side A)	HYBE LABELS	True	68449426
+    Km71Rr9K-Bw	190	NewJeans (뉴진스) 'Ditto' Performance Video	NewJeans	True	237792168
+    V37TaRdVUQY	277	NewJeans (뉴진스) 'Ditto' Official MV (side B)	HYBE LABELS	True	27425641
+    TBx6lToicIs	1607	[Making Jeans] NewJeans (뉴진스) 'Ditto' MV Behind	NewJeans	True	1914483
+    sBvD1OhIIsw	186	NewJeans - Ditto (Lyrics)	7clouds K-pop	NA	173027
+    wtnGGyCIk64	1353	NewJeans (뉴진스) 'Ditto' MV Reaction	NewJeans	True	3278056
+    jUNz-uTF--E	205	[단독샷캠4K] 뉴진스 'Ditto' 단독샷 별도녹화│NewJeans ONE TAKE STAGE @SBS Inkigayo 230115	SBSKPOP X INKIGAYO	NA	34834833
+    2mYGh268vmA	194	NewJeans (뉴진스) 'Ditto' Dance Clip	NewJeans	True	3631545
+    """#),
+    ("Bruno Mars", "Just The Way You Are", 220, "LjhCEhWiKXk", #"""
+    LjhCEhWiKXk	237	Bruno Mars - Just The Way You Are (Official Music Video)	Bruno Mars	True	2244965378
+    jCehJzyJelY	242	Bruno Mars   Just The Way You Are OFFICIAL VIDEO s	Francisco Barraza	NA	973337
+    u7XjPmN-tHw	221	Bruno Mars - Just The Way You Are (Lyrics)	Dan Music	True	58134314
+    8Kf2YOzrwCg	32	Bruno Mars - Just The Way You Are (Official Commercial Video)	Bruno Mars	True	1798039
+    wEFxQpdjuFw	239	Bruno Mars - Just The Way You Are (Remix) (feat. Lupe Fiasco) (Official Audio)	Bruno Mars	True	7128921
+    GBP3KncdwqU	238	Bruno Mars Just the Way You Are [Official Music Video]	Bad Boy Edd	NA	3020
+    r-s8R6jQjdc	161	Bruno Mars - The Making Of The Just The Way You Are (Official Video)	Bruno Mars	True	4994865
+    6oKiH6IEIi0	237	Bruno Mars - Just The Way You Are (Karaoke) | CantoYo	CantoYo Video Lyrics	True	1296772
+    """#),
+]

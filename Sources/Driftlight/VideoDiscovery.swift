@@ -133,38 +133,53 @@ extension VideoDiscovery {
         return nil
     }
 
-    /// Catalogue and Internet Archive first; when they find nothing, a YouTube search through yt-dlp (the user's own install).
+    /// YouTube first (through yt-dlp, the user's own install): its results say which channel is verified and how often a video was watched, so the
+    /// official video can be told from a lyric video. The catalogues know less and only fill in.
     static func search(_ song: VideoSong, duration: Double, key: String?) async throws -> URL? {
-        // The catalogues failing (offline, rate limited) must never stop the YouTube search, so their errors are dropped here.
-        if let found = try? await catalogSearch(song, duration: duration, key: key) { return found }
-        try Task.checkCancellation()
-        if let found = await youtubeSearch(song, duration: duration) { return found }
-        try Task.checkCancellation()
-        return await youtubeSearch(song, duration: duration)  // one more try: a flaky connection often answers the second time
+        for _ in 0..<2 {  // twice: a flaky connection often answers the second time
+            if let found = await youtubeSearch(song, duration: duration) { return found }
+            try Task.checkCancellation()
+        }
+        return try await catalogSearch(song, duration: duration, key: key)
     }
 
-    private static let unwanted = ["lyrics", "lyric", "live", "cover", "reaction", "instrumental", "karaoke", "remix", "audio", "sped up", "slowed", "nightcore", "fan made", "teaser", "shorts", "dance practice", "performance", "fancam", "behind", "making", "tutorial", "choreography", "mcountdown", "music core", "inkigayo", "music bank", "show champion"]
+    /// Whole words that say a video is something other than the official one.
+    private static let unwanted = ["lyrics", "lyric", "lirik", "letra", "letras", "paroles", "color coded", "live", "tour", "concert", "cover", "reaction", "instrumental", "karaoke", "remix", "audio",
+                                   "acoustic", "visualizer", "visualiser", "sped up", "slowed", "nightcore", "fan", "fanmade", "unofficial", "not a mv", "teaser", "trailer", "sampler", "commercial", "premiere",
+                                   "shorts", "dance", "performance", "fancam", "behind", "making", "tutorial", "choreography", "first take", "studio choom", "mcountdown", "m countdown", "music core",
+                                   "inkigayo", "music bank", "show champion", "가사", "歌詞", "歌词"]
+    private static let official = ["official video", "official music video", "music video", "official mv", "mv", "m v", "뮤직비디오", "ミュージックビデオ"]
 
-    /// The best YouTube result: the title and the artist both appear, the length is near the song's, nothing like a lyric video or live cut.
+    private static func says(_ text: String, _ word: String) -> Bool {
+        word.allSatisfy(\.isASCII) ? (" " + text + " ").contains(" " + word + " ") : text.contains(word)  // Korean, Japanese and Chinese run words together
+    }
+    /// The title without what players add to it: "(feat. X)", "- Remastered 2011".
+    static func core(_ title: String) -> String {
+        title.replacing(#/(?i)\s*[(\[](feat|ft|with)\b[^)\]]*[)\]]/#, with: "").replacing(#/(?i)\s+-\s+[^-]*\b(remaster(ed)?|version|edit|mix)\b.*$/#, with: "")
+    }
+
+    /// The official video among YouTube's results, or nil. A row is: id, length, title, channel, verified, views.
+    /// The length says little: official videos often have an intro or a story, while lyric videos have exactly the song's length.
     static func rank(_ output: String, song: VideoSong, duration: Double) -> URL? {
-        let a = normalized(song.artist), t = normalized(song.title), wanted = normalized(song.title + " " + song.artist)
-        var best: (score: Int, id: String)?
+        let a = normalized(song.artist), t = normalized(core(song.title)), wanted = normalized(song.title + " " + song.artist)
+        guard !a.isEmpty, !t.isEmpty else { return nil }
+        var best: (score: Double, id: String)?
         for (position, line) in output.split(separator: "\n").enumerated() {
             let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard f.count >= 4, f[0].range(of: "^[A-Za-z0-9_-]{6,20}$", options: .regularExpression) != nil else { continue }
             let name = normalized(f[2]), channel = normalized(f[3]), length = Double(f[1])
             guard name.contains(t), name.contains(a) || channel.contains(a) else { continue }
-            if unwanted.contains(where: { word in name.contains(word) && !wanted.contains(word) }) { continue }
-            if let length, duration > 0, abs(length - duration) > max(10, duration * 0.06) { continue }
-            var score = 0
-            if name.contains("official") { score += 3 }
-            if channel.contains("vevo") || channel.contains(a) { score += 2 }
-            if name.contains("music video") || name.hasSuffix(" mv") { score += 2 }
-            score += max(0, 6 - position)  // YouTube's own ranking counts: the real video is usually first
-            if let length, duration > 0 {  // the closer to the song's length the better
-                let gap = abs(length - duration)
-                score += gap <= 2 ? 10 : gap <= 5 ? 6 : gap <= 8 ? 3 : 0
-            }
+            if unwanted.contains(where: { (says(name, $0) || says(channel, $0)) && !says(wanted, $0) }) { continue }
+            let gap = duration > 0 ? length.map { $0 - duration } ?? 0 : 0
+            guard gap > -max(12, duration * 0.12), gap < 110 else { continue }
+
+            let labelled = official.contains { says(name, $0) }, own = channel.contains(a) || channel.contains("vevo")
+            let verified = f.count > 4 && f[4] == "True", views = f.count > 5 ? Double(f[5]) ?? 0 : 0
+            guard own || (verified && labelled) else { continue }  // a record company's channel is verified, a re-upload's is not
+            // A bare title of exactly the song's length is mostly the audio with a still picture, unless very many watched it
+            if !labelled, abs(gap) <= 2, views < 1_000_000 { continue }
+
+            let score = (labelled ? 6 : 0) + (own ? 3 : 0) + (verified ? 3 : 0) + log10(max(1, views)) - abs(gap) / 30 - Double(position) * 0.2
             if best == nil || score > best!.score { best = (score, f[0]) }
         }
         return best.flatMap { URL(string: "https://www.youtube.com/watch?v=" + $0.id) }
@@ -172,12 +187,12 @@ extension VideoDiscovery {
 
     static func youtubeSearch(_ song: VideoSong, duration: Double) async -> URL? {
         guard let tool = TemporaryMovie.ytdlp, !normalized(song.artist).isEmpty, !normalized(song.title).isEmpty else { return nil }
-        let query = "ytsearch8:" + song.artist + " " + song.title + " official music video"
+        let query = "ytsearch10:" + song.artist + " " + core(song.title) + " official music video"
         let output: String = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .utility).async {
                 let p = Process()
                 p.executableURL = tool
-                p.arguments = ["--flat-playlist", "--no-warnings", "--socket-timeout", "10", "--print", "%(id)s\t%(duration)s\t%(title)s\t%(channel)s", query]
+                p.arguments = ["--flat-playlist", "--no-warnings", "--socket-timeout", "10", "--print", "%(id)s\t%(duration)s\t%(title)s\t%(channel)s\t%(channel_is_verified)s\t%(view_count)s", query]
                 let pipe = Pipe()
                 p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
                 do { try p.run() } catch { cont.resume(returning: ""); return }

@@ -157,6 +157,7 @@ final class LyricText: CALayer {
     var text = NSAttributedString()
     var room: CGFloat = 0
     /// No picture while true. A giant word costs 10 MB or more, so words that cannot be seen yet are not drawn.
+    var mark: CGColor? { didSet { setNeedsDisplay() } }  // a highlighter behind the word, as big as the word (a layer background would fill the spare room too)
     weak var echo: LyricText?  // a copy on another screen, see `twin`
     var held = false { didSet { echo?.held = held; if held { contents = nil } else if oldValue { setNeedsDisplay() } } }
     private static let mostPixels: CGFloat = 3_000_000  // 12 MB; only words of about 300 points and up reach it
@@ -184,7 +185,7 @@ final class LyricText: CALayer {
     override init() { super.init() }
     override init(layer: Any) {
         super.init(layer: layer)
-        if let o = layer as? LyricText { text = o.text; room = o.room }
+        if let o = layer as? LyricText { text = o.text; room = o.room; mark = o.mark }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -192,6 +193,10 @@ final class LyricText: CALayer {
     override func draw(in ctx: CGContext) {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        if let mark {
+            let box = bounds.insetBy(dx: room, dy: room), r = box.insetBy(dx: -box.height * 0.05, dy: box.height * 0.1)
+            ctx.setFillColor(mark); ctx.addPath(CGPath(roundedRect: r, cornerWidth: r.height * 0.2, cornerHeight: r.height * 0.2, transform: nil)); ctx.fillPath()
+        }
         text.draw(with: bounds.insetBy(dx: room, dy: room), options: [.usesLineFragmentOrigin, .usesFontLeading])
         NSGraphicsContext.restoreGraphicsState()
     }

@@ -83,6 +83,38 @@ func testScenes() -> Bool {
             }
         }
     }
+    // The next line waits beside the current one, never under it.
+    var announced = Set<Look>()
+    for look in Look.allCases where look != .classic && !look.usesVideo && look != .page {  // on the page the next line is simply the text that follows
+        for line in ["Go", "Hello again", "Would you stay one more night?", "And every single evening I keep walking all the way back to your door"] {
+            for mode in [Backdrop.wallpaper, .takeover] { for (size, calm) in [(CGSize(width: 1512, height: 982), true), (CGSize(width: 1080, height: 1920), false)] {
+              autoreleasepool {
+                let scene = LookScene()
+                scene.host.frame = CGRect(origin: .zero, size: size)
+                scene.show(look, LookContext(size: size, insets: NSEdgeInsets(top: 40, left: 0, bottom: 70, right: 0), scale: 1, mode: mode, accent: .systemOrange, palette: [], reduce: false,
+                                             history: ["Before that"], cover: nil, calm: calm), line, "Zebra quartz jumps", [], born: CACurrentMediaTime())
+                var now: [CGRect] = [], next: [CGRect] = []
+                let level = scene.shownLine?.sublayers?.first ?? scene.host  // measured along the line, which may be tilted
+                let words = Set(lyricTokens(line).map { $0.text.lowercased() })
+                func walk(_ l: CALayer, _ waiting: Bool) {
+                    let waiting = waiting || l.name == "next"
+                    if let t = l as? LyricText {
+                        let ink = t.text.size(), box = t.bounds.insetBy(dx: t.room, dy: t.room), text = t.text.string.lowercased()
+                        let r = t.convert(CGRect(x: box.midX - min(ink.width, box.width) / 2, y: box.midY - ink.height * 0.3, width: min(ink.width, box.width), height: ink.height * 0.6), to: level)
+                        if waiting || ["zebra", "quartz", "jumps"].contains(where: text.contains) { next.append(r) } else if words.contains(text) || text == line.lowercased() { now.append(r) }
+                    } else if l.name == "pixelWord" || (l.name == "next" && l.contents != nil) { let r = l.convert(l.bounds, to: level); if waiting { next.append(r) } else { now.append(r) } }
+                    l.sublayers?.forEach { walk($0, waiting) }
+                }
+                walk(scene.host, false)
+                if !next.isEmpty { announced.insert(look) }
+                let hidden = next.contains { n in now.contains { let i = $0.intersection(n); return !i.isNull && i.width * i.height > n.width * n.height * 0.02 } }
+                check(!hidden, "\(look) \(mode) \(Int(size.width)): the next line is under \"\(line.prefix(16))\"")
+                scene.hide()
+              }
+            } }
+        }
+    }
+    check(announced.count >= 8, "looks with a next line: \(announced.map(\.rawValue).sorted())")
     // Use a real bitmap as the label and exercise narrow and wide display layouts.
     let cover = CGContext(data: nil, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()
@@ -124,7 +156,7 @@ func testScenes() -> Bool {
                 let c = LookContext(size: size, insets: NSEdgeInsets(top: 38, left: 0, bottom: 70, right: 0), scale: 1, mode: mode, accent: .systemPink,
                                     palette: [], reduce: false, history: [], cover: nil)
                 var spots: [CGRect] = []
-                for n in 0..<8 {
+                for n in 0..<20 {  // positions are random: enough lines that a few alike do not look like standing still
                     scene.show(look, c, "Walking home \(n)", "", [], born: CACurrentMediaTime())
                     let phrase = descendants(scene.host).last { $0.name == "phrase" }!
                     var box = CGRect.null

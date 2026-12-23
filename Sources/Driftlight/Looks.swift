@@ -928,7 +928,7 @@ final class LookScene {
         let sz = a.size()
         let w = ceil(sz.width) + 2, h = ceil(sz.height)
         let l = LyricText(a, box: CGRect(x: 0, y: 0, width: w, height: h), align: .center, scale: scale)
-        if isKey { l.backgroundColor = accent.withAlphaComponent(0.3).cgColor; l.cornerRadius = h * 0.22 }  // the highlighter stroke
+        if isKey { l.mark = accent.withAlphaComponent(0.3).cgColor }  // the highlighter stroke
         return Txt(l: l, w: w, h: h)
     }
     private static func letters(_ s: String) -> String { s.lowercased().filter { $0.isLetter } }
@@ -1752,8 +1752,10 @@ final class LookScene {
             }
         }
         if !next.isEmpty {
-            let t = txt(next.uppercased(), fit(next.uppercased(), u * 0.035, maxW: area.width * 0.6, weight: .bold), ink.withAlphaComponent(0.5), weight: .bold)
-            place(t, x0 + t.w / 2, u * 0.22, in: g)
+            let small = fit(next.uppercased(), u * 0.035, maxW: area.width * 0.6, weight: .bold)
+            let t = txt(next.uppercased(), small, ink.withAlphaComponent(0.5), weight: .bold)
+            let under = top - size * (CGFloat(rows.count) + 0.08) - small  // below the last row, tails of its letters included
+            place(t, x0 + t.w / 2, min(u * 0.22, under), in: g)
         }
     }
 
@@ -1776,7 +1778,7 @@ final class LookScene {
             let base = txt(words[i], flow.size, NSColor.white.withAlphaComponent(focus ? 0.46 : 0.55), weight: face)
             let bright = txt(words[i], flow.size, i == key ? pearl : .white, weight: face)
             for t in [base, bright] {
-                t.l.backgroundColor = nil
+                t.l.mark = nil
                 t.l.position = .zero
                 group.addSublayer(t.l)
             }
@@ -1907,14 +1909,14 @@ final class LookScene {
         let size = fit(big.text, u * 0.46, maxW: area.width * 0.88)
         let rim = accent.blended(withFraction: 0.6, of: .white) ?? .white
         let base = txt(big.text, size, rim, outline: rim, outlineWidth: -2.5)  // the rim, and the plain word until the first frame
-        base.l.backgroundColor = nil
+        base.l.mark = nil
         base.l.shadowColor = NSColor.black.cgColor; base.l.shadowOpacity = 0.6; base.l.shadowRadius = size * 0.05; base.l.shadowOffset = .zero
         let group = CALayer()
         group.position = CGPoint(x: area.width / 2, y: u * 0.58)
         base.l.position = .zero
         group.addSublayer(base.l)
         let glyphs = txt(big.text, size, .white)
-        glyphs.l.backgroundColor = nil
+        glyphs.l.mark = nil
         let window = CALayer()  // clips the picture to the word's box, so the video fills the letters and not the spare room round them
         window.bounds = CGRect(origin: .zero, size: glyphs.l.bounds.size)
         window.position = .zero
@@ -1932,7 +1934,7 @@ final class LookScene {
         let spots = flowSpots(f, centerX: area.width / 2, centerY: u * 0.58 - base.h * (big.text.contains { "gjpqyç,;".contains($0) } ? 0.54 : 0.44) - f.block / 2)
         for i in words.indices {
             let t = txt(words[i], f.size, .white, weight: .bold)
-            t.l.backgroundColor = nil
+            t.l.mark = nil
             t.l.shadowColor = NSColor.black.cgColor; t.l.shadowOpacity = 0.9; t.l.shadowRadius = f.size * 0.1; t.l.shadowOffset = .zero
             place(t, spots[i].x, spots[i].y, in: g)
             light(t.l, start(i))
@@ -1952,7 +1954,7 @@ final class LookScene {
         let spots = flowSpots(f, centerX: area.width / 2, centerY: u * 0.57)
         for i in words.indices {
             let t = txt(words[i], f.size, i == keyWord() ? lighter(accent) : .white)
-            t.l.backgroundColor = nil
+            t.l.mark = nil
             t.l.shadowColor = NSColor.black.cgColor; t.l.shadowOpacity = 0.55; t.l.shadowRadius = f.size * 0.06; t.l.shadowOffset = .zero
             place(t, spots[i].x, spots[i].y, in: g)
             light(t.l, start(i))
@@ -1977,7 +1979,7 @@ final class LookScene {
         for i in words.indices {
             let hit = shout || (i == key && words[key].count > 1)
             let t = txt(words[i], f.size, hit ? lighter(accent) : .white)
-            t.l.backgroundColor = nil
+            t.l.mark = nil
             t.l.shadowColor = NSColor.black.cgColor; t.l.shadowOpacity = 0.9; t.l.shadowRadius = f.size * 0.07; t.l.shadowOffset = .zero
             place(t, spots[i].x, spots[i].y, in: g)
             appear(t.l, start(i))
@@ -2080,11 +2082,11 @@ final class LookScene {
         let spots = flowSpots(f, centerX: area.width / 2, centerY: u * 0.46)
         for i in words.indices {
             let base = txt(words[i], f.size, NSColor.white.withAlphaComponent(0.5))
-            base.l.backgroundColor = nil
+            base.l.mark = nil
             base.l.shadowColor = NSColor.black.cgColor; base.l.shadowOpacity = 1; base.l.shadowRadius = f.size * 0.08; base.l.shadowOffset = .zero
             place(base, spots[i].x, spots[i].y, in: g)
             let glyphs = txt(words[i], f.size, .white)
-            glyphs.l.backgroundColor = nil
+            glyphs.l.mark = nil
             let fill = CALayer()
             fill.frame = base.l.frame
             fill.backgroundColor = (shotColour ?? lighter(accent)).cgColor
@@ -2102,7 +2104,7 @@ final class LookScene {
         let spots = flowSpots(f, centerX: area.width / 2, centerY: u * 0.34)
         for i in words.indices {
             let t = txt(words[i], f.size, tone(srgbRed: 1, green: 0.96, blue: 0.88, alpha: 1), weight: .regular, serif: true)
-            t.l.backgroundColor = nil
+            t.l.mark = nil
             t.l.shadowOpacity = 0.85; t.l.shadowRadius = f.size*0.08; t.l.shadowOffset = CGSize(width: 0, height: -2)
             place(t, spots[i].x, spots[i].y, in: g)
             if done(i) { continue }
@@ -3720,7 +3722,7 @@ func runLookDemo(_ a: [String]) {
         cctx.fillEllipse(in: CGRect(x: CGFloat.random(in: -50...350), y: CGFloat.random(in: -50...350), width: 140, height: 140))
     }
     LyricStage.cover = cctx.makeImage()
-    let lines = ["How many opps you really got?", "I'm finna pass on this body, I'm John Stockton", "Ayy, Mustard on the beat, hoe", "Deebo, any rap nigga, he a free throw"]
+    let lines = (ProcessInfo.processInfo.environment["HUSS_LINES"]?.components(separatedBy: "|")) ?? ["How many opps you really got?", "I'm finna pass on this body, I'm John Stockton", "Ayy, Mustard on the beat, hoe", "Deebo, any rap nigga, he a free throw"]
     if let movie = ProcessInfo.processInfo.environment["HUSS_MOVIE"] {  // video looks: play a real file and photograph the real window
         let library = VideoLibrary.shared, song = VideoSong(artist: "Driftlight", title: "Demo \(getpid())")
         library.online = false
@@ -3770,7 +3772,8 @@ func runLookDemo(_ a: [String]) {
         DispatchQueue.main.asyncAfter(deadline: .now() + t) {
             stage.scene.host.speed = 1; stage.scene.host.timeOffset = 0  // time runs normally while the line is built
             bornT = CACurrentMediaTime()
-            stage.show(line, next, (0...toks).map { Double($0) * 0.38 }, "romanization of line \(n + 1)", "English translation of line \(n + 1)")
+            let own = ProcessInfo.processInfo.environment["HUSS_LINES"] != nil  // no readings with your own lines, so the next line shows
+            stage.show(line, next, (0...toks).map { Double($0) * 0.38 }, own ? "" : "romanization of line \(n + 1)", own ? "" : "English translation of line \(n + 1)")
         }
         // every frame freezes layer time at an exact offset from the line's start, so frames do not depend on how busy this process is
         for (k, off) in [0.04, 0.09, 0.15, 0.25, 0.5, 1.3, 2.4].enumerated() {

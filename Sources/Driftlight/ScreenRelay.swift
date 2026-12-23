@@ -161,7 +161,7 @@ extension CALayer {
     func twin() -> CALayer {
         let c: CALayer
         switch self {
-        case let t as LyricText: let n = LyricText(); n.text = t.text; n.room = t.room; n.held = t.held; t.echo = n; c = n
+        case let t as LyricText: let n = LyricText(); n.text = t.text; n.room = t.room; n.mark = t.mark; n.held = t.held; t.echo = n; c = n
         case let l as CAShapeLayer:
             let n = CAShapeLayer(); n.path = l.path; n.fillColor = l.fillColor; n.fillRule = l.fillRule; n.strokeColor = l.strokeColor; n.strokeStart = l.strokeStart; n.strokeEnd = l.strokeEnd
             n.lineWidth = l.lineWidth; n.miterLimit = l.miterLimit; n.lineCap = l.lineCap; n.lineJoin = l.lineJoin; n.lineDashPhase = l.lineDashPhase; n.lineDashPattern = l.lineDashPattern; c = n

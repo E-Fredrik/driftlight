@@ -513,6 +513,7 @@ final class LyricStage: NSView {
     /// The clock was corrected mid-line: re-time the running fills without replaying the entrance.
     func retime(_ delays: [Double]) {
         scene.retime(delays)
+        if current == nil { resume() }
         guard let g = current, !sungDelays.isEmpty else { return }
         sungDelays = delays
         applySung(delays, at: g.convertTime(CACurrentMediaTime(), from: nil), retiming: true)
@@ -694,7 +695,7 @@ final class LyricStage: NSView {
             }
         }
         wave?.path = path
-        if beat, Self.tempo != .chill, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if beat, Self.tempo != .chill, CACurrentMediaTime() > quietUntil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             beats += 1
             scene.beat(energy: avgLoud > 0.05 ? Double(loud / avgLoud) : 1)
             if Self.tempo == .hype, beats % 4 == 0, let w = wave { ring(at: w.position, color: Self.palette.first ?? .white, delay: 0) }
@@ -738,11 +739,15 @@ final class LyricStage: NSView {
     private(set) var shownWords: [String] = []  // empty while another screen has the line
     var shownLine: CALayer? { current ?? scene.shownLine }
     var shownLook: Look { current != nil ? .classic : scene.shownLook }
+    var slides: Bool { current == nil && scene.slides }
+    var hits: Bool { current == nil && scene.hitting }
+    var journey: Travel?, quietUntil: CFTimeInterval = 0  // the line is on its way from another screen, see ScreenRelay.swift
 
     /// `arrive`: the line shows this much later, because a copy of it is still on its way from another screen. `rest`: another screen has this line;
     /// this one keeps the scenery, and its old line leaves in that direction.
-    func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "", arrive: Double = 0, rest: CGVector? = nil) {
+    func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "", arrive: Double = 0, lane: CGFloat? = nil, rest: CGVector? = nil, exit: CGVector? = nil) {
         guard let host = layer else { return }
+        journey = nil
         shownWords = rest == nil ? lyricTokens(cur).map(\.text) : []
         let born = CACurrentMediaTime()  // `delays` were measured just before this call; build time must not delay the fill
         noteHistory(cur)
@@ -770,7 +775,7 @@ final class LyricStage: NSView {
                                          accent: accent, palette: Self.palette,
                                          reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, history: Array(lineHistory.dropLast()), cover: Self.cover,
                                          speed: tempo == .hype ? Double(min(max(Self.punch, 1.1), 1.3)) : tempo == .chill ? 0.8 : 1.0,
-                                         beat: tempo == .hype ? 0.03 : tempo == .chill ? 0.008 : 0.018, calm: Self.calm || tempo == .chill, edit: tempo == .hype, videoBackdrop: Self.lookChoice == "musicVideo", cut: Self.lookChoice == "reel", hit: rest == nil ? hit : nil, arrive: arrive, rest: rest),
+                                         beat: tempo == .hype ? 0.03 : tempo == .chill ? 0.008 : 0.018, calm: Self.calm || tempo == .chill, edit: tempo == .hype, videoBackdrop: Self.lookChoice == "musicVideo", cut: Self.lookChoice == "reel", hit: rest == nil ? hit : nil, arrive: arrive, lane: lane, exit: exit, rest: rest),
                        rest == nil ? cur : "", next, delays, roman: roman, trans: trans, born: born)
             return
         }
@@ -1821,7 +1826,7 @@ final class App: NSObject, NSApplicationDelegate {
         lyrics.onVideoTime = { [weak self] seconds in
             self?.windows.forEach { $0.stage.scene.syncVideo(seconds, offset: VideoLibrary.shared.offset) }
         }
-        lyrics.onRetime = { [weak self] d in self?.windows.forEach { $0.retime(d) } }
+        lyrics.onRetime = { [weak self] d in self?.windows.forEach { $0.retime(d) }; self?.relay.retimed() }
         lyrics.onNeedLanguage = { [weak self] l in self?.needed[l.minimalIdentifier] = l }
         lyrics.onLine = { [weak self] c, nx, d, r, tr in
             guard let self else { return }
@@ -2179,6 +2184,7 @@ if args.contains("--test-storage") {
     RunLoop.main.run()
 }
 if args.contains("--test-screens") { exit(testScreens() ? 0 : 1) }
+if args.contains("--bench-screens") { exit(benchScreens(args) ? 0 : 1) }
 if args.count > 2, args[1] == "--film-screens" { exit(filmScreens(args) ? 0 : 1) }
 if args.count > 2, args[1] == "--demo-screens" { demoScreens(args) }
 if args.contains("--test-scenes") { exit(testScenes() ? 0 : 1) }

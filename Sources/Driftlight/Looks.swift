@@ -135,6 +135,8 @@ struct LookContext {
     var cut = false        // reel edit: a new look cuts in with a slide, zoom or push instead of a fade
     var hit: Int?          // a shouted line: the words slam in over the look's scenery, in one of `LookScene.hits` ways
     var arrive = 0.0       // the line shows this much later: a copy of it is still on its way from another screen
+    var lane: CGFloat?     // a height the neighbouring screen has too: what runs off the side goes there
+    var exit: CGVector?    // the old line slides this way, over the edge
     var rest: CGVector?    // another screen has the line: keep the scenery, and let the old line leave this way
 }
 
@@ -279,7 +281,8 @@ final class LookScene {
         shout = LyricStage.isShout(cur)
         feedVideo()
         if toks.isEmpty || playerFrame == CGRect(origin: .zero, size: area.size) {
-            if let line, let way = c.rest, way != .zero, !reduce { leave(line, way) } else if let line { fade(line, 0.2) }
+            if let line, let way = c.exit { LyricStage.slideAway(line, way, by: area.width) }
+            else if let line, let way = c.rest, way != .zero, !reduce { leave(line, way) } else if let line { fade(line, 0.2) }
             line = nil
             if c.rest != nil {  // older lines this look keeps around go too: the song is on another screen now
                 keepsakes.forEach { fade($0, 0.24) }; keepsakes = []
@@ -385,6 +388,17 @@ final class LookScene {
             clip.addSublayer(phrase)
             let covered = look == .videoBehind && video != nil && roman.isEmpty && trans.isEmpty  // the singer can hide words: repeat the line small, in front
             compose(readings(covered ? cur : roman, trans), in: g, clip: phrase)
+            if lively && c.hit == nil && (look == .marquee || look == .karaoke), let row = g.sublayers?.first {
+                if let lane = c.lane {  // both screens have this height, so the strip runs on
+                    let at = row.convert(CGPoint(x: 0, y: row.bounds.midY), to: phrase).y, reach = u * 0.14
+                    g.position.y += min(max(lane, insets.bottom + reach), area.height - insets.top - reach) - at
+                }
+                if !quiet && !reduce {
+                    let a = CABasicAnimation(keyPath: "position.x"); a.isAdditive = true; a.fromValue = area.width * 0.45; a.toValue = 0; a.duration = 0.5
+                    a.timingFunction = CAMediaTimingFunction(controlPoints: 0.15, 0.75, 0.25, 1); a.beginTime = born; a.fillMode = .backwards
+                    g.add(a, forKey: "enter")
+                }
+            }
             if !quiet {
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = 0; fade.toValue = 1; fade.duration = c.hit != nil ? 0.03 : c.edit || c.arrive > 0 ? 0.12 : 0.26
@@ -402,10 +416,8 @@ final class LookScene {
         CATransaction.commit()
 
         if let old {
-            if quiet {
-                if let way = old.animation(forKey: "travel") { phrase.add(way, forKey: "travel") }  // still on its way from another screen
-                old.removeFromSuperlayer()
-            }
+            if quiet { old.removeFromSuperlayer() }
+            else if let way = c.exit, !look.stacks { LyricStage.slideAway(old, way, by: area.width) }
             else if look.stacks && !reduce {
                 old.sublayers?.first(where: { $0.name == "readings" })?.removeFromSuperlayer()
                 keepsakes.append(old)
@@ -443,7 +455,7 @@ final class LookScene {
 
     /// Rate-limited pulses move the phrase and its readings together.
     func beat(energy: Double = 1) {
-        guard Self.pulseOn, lively, let g = curLook == .videoBehind ? line?.sublayers?.first : line else { return }  // never the cut-out singer
+        guard Self.pulseOn, lively, !slides, !hitting, let g = curLook == .videoBehind ? line?.sublayers?.first : line else { return }  // never the cut-out singer
         let now = CACurrentMediaTime()
         guard now - lastBeat > 0.18 else { return }
         lastBeat = now
@@ -511,7 +523,9 @@ final class LookScene {
     var fillsWithPlayer: Bool { youtube != nil && playerFrame?.size == area.size }
     /// The line on screen, without its readings; nil between lines and on a screen that is resting.
     var shownLook: Look { hitting ? .ramp : curLook }  // a hit whips over to the next screen
-    private var hitting = false
+    private(set) var hitting = false
+    /// The line runs across the screen and off its sides.
+    var slides: Bool { lively && !hitting && line != nil && (curLook == .marquee || curLook == .karaoke) }
     /// The classic look draws its own lines: one left here by a hit has to go.
     func clearLine() { if hitting, let l = line { fade(l, 0.14); line = nil; last = nil; hitting = false } }
     var shownLine: CALayer? { card == nil ? nil : line }
@@ -2538,7 +2552,7 @@ final class LookScene {
             }
         }
         if lively && (curLook == .marquee || curLook == .karaoke) {
-            g.masksToBounds = true
+            g.masksToBounds = mode == .card  // elsewhere the next screen shows what runs off
             text = CGRect(x: g.bounds.midX - area.width * 0.3, y: u * 0.2, width: area.width * 0.6, height: u * 0.48)  // the strip runs off both edges
         } else { collect(g) }
         if curLook == .polaroid || curLook == .contact, let card = g.sublayers?.first { text = text.union(card.frame) }

@@ -10,7 +10,7 @@ Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, n
 - **Power aware.** Pauses when the screen is locked or asleep and in Low Power Mode. An optional setting also pauses on battery.
 - **Lock screen.** macOS gives apps no way to play video there, so Driftlight sets a still frame of the wallpaper as the desktop picture, and the lock screen shows it. This replaces your desktop picture and is not restored on quit; the menu has a toggle.
 - **Wallpaper browser.** Search Wallpaper Engine's Steam Workshop with Steam's own filters (genre, type, age rating, resolution), sort it, and see the wallpapers you are subscribed to. Downloading needs Valve's `steamcmd` and a Steam account that owns Wallpaper Engine. Only video and web wallpapers can play on a Mac.
-- **Lyrics across screens.** With two or more touching displays, a line travels over the edge the screens share in its own look and motion, already singing.
+- **Lyrics across screens.** With two or more touching displays, a line travels over the edge the screens share in its own look: words leap over one by one, sometimes letter by letter, and ribbons, highlighters and cards follow like cloth in the wind. Strips such as Marquee and Karaoke run on across both screens.
 - **Storage page.** Shows what fills "System Data" and lets you delete it piece by piece. Nothing is scanned or deleted until you ask.
 - **Power hits.** Short shouted lines ("RUDE!", "Stop!") slam in at full size over whatever lyric look is on. Off with Reduce Motion or the Looks page switch.
 - **Loop converter.** Turn an image, GIF or video into a seamless loop (`scripts/make-loop.sh`).

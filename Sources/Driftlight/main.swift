@@ -157,7 +157,8 @@ final class LyricText: CALayer {
     var text = NSAttributedString()
     var room: CGFloat = 0
     /// No picture while true. A giant word costs 10 MB or more, so words that cannot be seen yet are not drawn.
-    var held = false { didSet { if held { contents = nil } else if oldValue { setNeedsDisplay() } } }
+    weak var echo: LyricText?  // a copy on another screen, see `twin`
+    var held = false { didSet { echo?.held = held; if held { contents = nil } else if oldValue { setNeedsDisplay() } } }
     private static let mostPixels: CGFloat = 3_000_000  // 12 MB; only words of about 300 points and up reach it
 
     /// `box` is where the text itself goes, in the parent's coordinates.
@@ -712,8 +713,9 @@ final class LyricStage: NSView {
 
     private(set) var shownWords: [String] = []  // empty while another screen has the line
     var shownLine: CALayer? { current ?? scene.shownLine }
+    var shownLook: Look { current != nil ? .classic : scene.shownLook }
 
-    /// `arrive`: the line shows this much later, because its words are flying in from another screen. `rest`: another screen has this line;
+    /// `arrive`: the line shows this much later, because a copy of it is still on its way from another screen. `rest`: another screen has this line;
     /// this one keeps the scenery, and its old line leaves in that direction.
     func show(_ cur: String, _ next: String, _ delays: [Double] = [], _ roman: String = "", _ trans: String = "", arrive: Double = 0, rest: CGVector? = nil) {
         guard let host = layer else { return }

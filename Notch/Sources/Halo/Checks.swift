@@ -124,6 +124,11 @@ enum Checks {
             s.track = Track(app: "Spotify", id: "1", title: "a", artist: "b", duration: 9, playing: true, position: 0, asOf: Date()); s.line = "la la"; s.lyricsOn = true
             s.musicOn = false; check("music stays out of the closed notch", s.strip == nil && !s.musicShown && s.playing)
             s.musicOn = true; check("music shows when wanted", s.strip != nil && s.musicShown)
+            let small = s.claudeSmall, runs = s.runs
+            s.runs = [Run(id: "c", project: "p", start: Date(), pid: 0)]
+            s.claudeSmall = true; check("Claude at work leaves the closed notch small", s.runsShown.isEmpty && s.runs.count == 1)
+            s.claudeSmall = false; check("Claude shows when wanted", s.runsShown.count == 1)
+            s.runs = runs; s.claudeSmall = small
             s.track = nil; s.line = ""; s.musicOn = on; s.lyricsOn = lyrics
         }
         for m in Model3D.allCases { let f = m.frames(); check("model \(m.rawValue)", f.count == 48 && f[0].width == 128 && f[0].dataProvider?.data != f[17].dataProvider?.data) }

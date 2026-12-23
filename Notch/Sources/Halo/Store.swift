@@ -50,6 +50,7 @@ final class Store {
     var hideInCaptures: Bool { didSet { defaults.set(hideInCaptures, forKey: "hideInCaptures") } }
     var hapticsOn: Bool { didSet { defaults.set(hapticsOn, forKey: "haptics") } }
     var musicOn: Bool { didSet { defaults.set(musicOn, forKey: "music") } }  // may music widen the closed notch
+    var claudeSmall: Bool { didSet { defaults.set(claudeSmall, forKey: "claudeSmall") } }  // Claude at work leaves the closed notch alone; its questions still open it
     var peekOn: Bool { didSet { defaults.set(peekOn, forKey: "peek") } }
     var lyricsOn: Bool { didSet { defaults.set(lyricsOn, forKey: "lyrics") } }
     var glowOn: Bool { didSet { defaults.set(glowOn, forKey: "glow") } }
@@ -74,6 +75,7 @@ final class Store {
         hideInCaptures = defaults.bool(forKey: "hideInCaptures")
         hapticsOn = defaults.bool(forKey: "haptics")
         musicOn = defaults.bool(forKey: "music")
+        claudeSmall = defaults.bool(forKey: "claudeSmall")
         peekOn = defaults.bool(forKey: "peek")
         lyricsOn = defaults.bool(forKey: "lyrics")
         glowOn = defaults.bool(forKey: "glow")
@@ -98,6 +100,7 @@ final class Store {
         take(\.hideInCaptures, defaults.bool(forKey: "hideInCaptures"))
         take(\.hapticsOn, defaults.bool(forKey: "haptics"))
         take(\.musicOn, defaults.bool(forKey: "music"))
+        take(\.claudeSmall, defaults.bool(forKey: "claudeSmall"))
         take(\.peekOn, defaults.bool(forKey: "peek"))
         take(\.lyricsOn, defaults.bool(forKey: "lyrics"))
         take(\.glowOn, defaults.bool(forKey: "glow"))
@@ -111,6 +114,7 @@ final class Store {
 
     var playing: Bool { track?.playing == true }
     var musicShown: Bool { playing && musicOn }
+    var runsShown: [Run] { claudeSmall ? [] : runs }  // in the closed notch
     var colors: [NSColor] {
         if playing, !albumColors.isEmpty { return albumColors }
         return wallpaperColors.isEmpty ? [.controlAccentColor] : wallpaperColors

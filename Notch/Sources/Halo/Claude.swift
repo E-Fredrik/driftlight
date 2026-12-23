@@ -100,7 +100,7 @@ enum Claude {
         if ended.count > 50 { ended = [:] }
         ended[session] = run.start
         let took = Date().timeIntervalSince(run.start)
-        if finished, took >= 10 { store.flash("Claude finished", detail: "\(run.project) \(clock(took))", seconds: 5, model: .sparkle) }
+        if finished, took >= 10, !store.claudeSmall { store.flash("Claude finished", detail: "\(run.project) \(clock(took))", seconds: 5, model: .sparkle) }
     }
 
     /// Pressing Esc fires no hook, but Claude notes it in the session file. The end of that file is read when it grows.

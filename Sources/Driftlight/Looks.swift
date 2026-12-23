@@ -133,7 +133,7 @@ struct LookContext {
     var edit = false       // a fast or high-BPM song: motion on, whip and zoom cuts between lines
     var videoBackdrop = false
     var cut = false        // reel edit: a new look cuts in with a slide, zoom or push instead of a fade
-    var arrive = 0.0       // the line shows this much later: its words are still flying in from another screen
+    var arrive = 0.0       // the line shows this much later: a copy of it is still on its way from another screen
     var rest: CGVector?    // another screen has the line: keep the scenery, and let the old line leave this way
 }
 
@@ -396,7 +396,10 @@ final class LookScene {
         CATransaction.commit()
 
         if let old {
-            if quiet { old.removeFromSuperlayer() }
+            if quiet {
+                if let way = old.animation(forKey: "travel") { phrase.add(way, forKey: "travel") }  // still on its way from another screen
+                old.removeFromSuperlayer()
+            }
             else if look.stacks && !reduce {
                 old.sublayers?.first(where: { $0.name == "readings" })?.removeFromSuperlayer()
                 keepsakes.append(old)
@@ -497,6 +500,7 @@ final class LookScene {
     /// YouTube's player covers this whole screen, so no lyrics are drawn on it.
     var fillsWithPlayer: Bool { youtube != nil && playerFrame?.size == area.size }
     /// The line on screen, without its readings; nil between lines and on a screen that is resting.
+    var shownLook: Look { curLook }
     var shownLine: CALayer? { card == nil ? nil : line }
 
     private func fade(_ l: CALayer, _ dur: Double) {

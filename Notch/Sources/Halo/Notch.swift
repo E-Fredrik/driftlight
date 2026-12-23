@@ -194,7 +194,7 @@ struct LiveView: View {
         case nil:
             if store.musicShown { Color.clear }  // NotchView draws the cover
             else if store.timerEnd != nil { ModelView(model: .hourglass, play: .sometimes).frame(width: 26, height: 26) }
-            else if store.jobs.isEmpty, !store.runs.isEmpty { ModelView(model: .sparkle, play: .sometimes).frame(width: 26, height: 26) }
+            else if store.jobs.isEmpty, !store.runsShown.isEmpty { ModelView(model: .sparkle, play: .sometimes).frame(width: 26, height: 26) }
             else { Image(systemName: store.jobs.isEmpty ? "info.circle" : "terminal.fill").foregroundStyle(store.accent) }
         }
     }
@@ -207,7 +207,7 @@ struct LiveView: View {
         case nil:
             if let end = store.timerEnd { Countdown(end: end).foregroundStyle(.white) }
             else if let job = store.jobs.last { Text(job.start, style: .timer).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.white) }
-            else if let run = store.runs.first {
+            else if let run = store.runsShown.first {
                 VStack(spacing: 1) {  // stacked, so an hour still fits
                     if store.musicShown { Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)) }  // the cover has the left side
                     Text(run.start, style: .timer).lineLimit(1).minimumScaleFactor(0.7)
@@ -724,7 +724,7 @@ final class NotchController {
             if h != model.askHeight { model.askHeight = h }
         }
         let active = hovering || dragging || ask != nil
-        let wanted: Stage = dragging ? .drop : ask != nil ? .ask : hovering ? .open : strip != nil ? .strip : store.musicShown || store.timerEnd != nil || store.notice != nil || !store.jobs.isEmpty || !store.runs.isEmpty ? .live : .idle
+        let wanted: Stage = dragging ? .drop : ask != nil ? .ask : hovering ? .open : strip != nil ? .strip : store.musicShown || store.timerEnd != nil || store.notice != nil || !store.jobs.isEmpty || !store.runsShown.isEmpty ? .live : .idle
         if wanted != model.stage { model.stage = wanted }
         let rest = model.size(wanted == .idle ? .idle : .live)  // the strip lets clicks through to the app below
         sensor.setFrame(top(rest), display: true)

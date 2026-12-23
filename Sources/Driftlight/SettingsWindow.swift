@@ -511,6 +511,7 @@ private struct NotchPage: View {
                 Switch("Notch", "Music, shelf, tasks, eLearn, Mac stats and Claude around the MacBook's notch", part("notch"))
                 Group {
                     Switch("Widen while music plays", nil, part("music"))
+                    Switch("Stay small while Claude works", "Grows only when Claude asks you something", part("claudeSmall", false))
                     Switch("Song title when the song changes", "Drops down under the notch for a moment", part("peek"))
                     Switch("Lyrics under the notch", "Only while no window is there", part("lyrics"))
                     Switch("Finished downloads", nil, part("downloads", false))

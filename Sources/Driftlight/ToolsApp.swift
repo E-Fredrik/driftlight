@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Vorssaint's tools (volume mixer, window layouts, scrolling, shelf, cleaner and the rest), built from its public source in
-/// ../Toolbox and packed inside this app. Two copies would undo each other (both turn the scroll direction around), so it only
+/// Tools and packed inside this app. Two copies would undo each other (both turn the scroll direction around), so it only
 /// runs while the original Vorssaint does not. It quits by itself when Driftlight or the original says so.
 enum ToolsApp {
     static let id = "dev.driftlight.tools", original = "com.vorssaint.utils"

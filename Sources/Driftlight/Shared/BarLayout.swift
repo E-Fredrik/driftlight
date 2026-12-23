@@ -1,6 +1,6 @@
 import SwiftUI
 
-// What the menu bar shows and where. The notch app draws it, Driftlight's settings change it (../Halo links to this file).
+// What the menu bar shows and where. The notch app draws it, Driftlight's settings change it (Notch links to this file).
 
 /// One number that can stand in the menu bar.
 enum Reading: String, CaseIterable, Identifiable {

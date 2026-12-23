@@ -1,6 +1,6 @@
 import AppKit
 
-/// The notch, edge glow and desktop widget. They are a small app of their own (../Halo) packed inside this one, so a crash
+/// The notch, edge glow and desktop widget. They are a small app of their own (Notch) packed inside this one, so a crash
 /// in one leaves the other running. Driftlight starts it; it quits by itself when Driftlight ends.
 enum NotchApp {
     static let id = "dev.halo.notch"

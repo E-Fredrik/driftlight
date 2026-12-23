@@ -2,3 +2,7 @@
 build/
 graphify-out/
 .DS_Store
+# Vorssaint's source, fetched by Tools/build.sh, and the patched copy
+Tools/upstream/
+Tools/work/
+Tools/build.log

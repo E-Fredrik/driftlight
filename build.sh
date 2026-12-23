@@ -3,9 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release
-# Two projects of their own, not in this repository: the notch and Vorssaint's tools. Packed when they lie beside this folder.
-if [ -x ../Halo/build.sh ]; then ../Halo/build.sh; fi
-if [ -x ../Toolbox/build.sh ]; then ../Toolbox/build.sh; fi
+Notch/build.sh  # the notch, packed inside this app
+Tools/build.sh  # Vorssaint's tools, packed too (the first time downloads their source, later runs are quick)
 .build/release/Driftlight --test-glyphs  # stops the build if any lyric letter is cut
 .build/release/Driftlight --test-rhyme  # stops the build if the rhyme matcher breaks
 .build/release/Driftlight --test-scenes
@@ -18,8 +17,8 @@ rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Driftlight "$app/Contents/MacOS/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Helpers"
-for helper in ../Halo/build/Halo.app "../Toolbox/build/Driftlight Tools.app"; do  # each keeps its own signature
-  if [ -d "$helper" ]; then ditto "$helper" "$app/Contents/Helpers/$(basename "$helper")"; fi
+for helper in Notch/build/Halo.app "Tools/build/Driftlight Tools.app"; do  # each keeps its own signature
+  ditto "$helper" "$app/Contents/Helpers/$(basename "$helper")"
 done
 cat > "$app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

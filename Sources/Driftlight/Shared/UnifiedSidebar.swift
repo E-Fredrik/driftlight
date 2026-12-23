@@ -3,7 +3,7 @@ import SwiftUI
 
 // The one sidebar of the settings window. Driftlight's own pages live in Driftlight, the tools' pages in Driftlight Tools (another
 // process, so a fault in one leaves the other running). Both draw this same sidebar, and picking a page of the other one hands the
-// window over at the same place: it looks and works like a single window. ../Toolbox/build.sh copies this file into the tools.
+// window over at the same place: it looks and works like a single window. Tools/build.sh copies this file into the tools.
 
 struct SidePage: Codable, Equatable, Identifiable { var id: String, title: String, icon: String, keywords: [String] = [] }
 struct SideSection: Codable, Equatable, Identifiable { var title: String, pages: [SidePage]; var id: String { title } }

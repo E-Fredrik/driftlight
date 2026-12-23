@@ -61,7 +61,12 @@ open build/Driftlight.app
 
 The build signs with your Apple Development certificate if there is one, and ad-hoc otherwise. Open the settings window with Control+Option+D, or by opening the app again.
 
-The Notch, Menu bar and Tools pages belong to two companion apps that are not in this repository. `build.sh` packs them when they lie beside this folder, and those pages do nothing without them.
+One build makes one app. Inside it run two helpers, so a crash in one never takes the wallpaper down:
+
+- `Notch/`: the notch, edge glow, desktop widgets and the menu bar numbers (needs macOS 15).
+- `Tools/`: [Vorssaint](https://github.com/vorssaint/vorssaint-utils) 3.4.7 under another name (window and scroll tools, Alt+Tab, volume mixer, cleaner and more). The folder holds only our changes. The first build downloads Vorssaint's source at a fixed commit and takes several minutes. It is not an official Vorssaint release.
+
+To show university deadlines, the notch asks an MCP server named `uc-elearn` in Claude's own config, if you have one. Links open the hub set with `defaults write dev.halo.notch elearnHub https://...`.
 
 ## Add wallpapers
 
@@ -101,4 +106,4 @@ Not affiliated with Wallspace, Wallpaper Engine, Spotify, Apple or lrclib.net. L
 
 ## License
 
-[MIT](LICENSE). `Sources/SystemData/Vendor` is from macos-sysdata 0.3.7, also MIT, with its own [licence file](Sources/SystemData/Vendor/LICENSE.txt).
+[MIT](LICENSE), except `Tools/`, which changes Vorssaint and is [GPL-3.0-or-later](Tools/LICENSE). An app built with the tools inside may only be passed on under the GPL's terms. `Sources/SystemData/Vendor` is from macos-sysdata 0.3.7, also MIT, with its own [licence file](Sources/SystemData/Vendor/LICENSE.txt).

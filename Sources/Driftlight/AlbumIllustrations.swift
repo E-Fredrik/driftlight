@@ -7,7 +7,6 @@ struct AlbumIllustrations {
     let second: NSColor
     let scale: CGFloat
     let still: Bool
-    let cover: CGImage?
 
     private var light: NSColor { color.blended(withFraction: 0.60, of: .white) ?? .white }
     private var dark: NSColor { second.blended(withFraction: 0.88, of: .black) ?? .black }
@@ -157,25 +156,20 @@ struct AlbumIllustrations {
                 move(mote, "position.x", p.x, p.x+w*(i%2 == 0 ? 0.026 : -0.026), 5+Double(i%8))
                 move(mote, "opacity", 0.14, 0.84, 2.1+Double(i%7)*0.37)
             }
-        case .vinyl, .eclipse:
+        case .eclipse:
             let p = CGPoint(x: w*0.85, y: h*0.72)
             glow(art, at: p, radius: h*0.50, tint: light.withAlphaComponent(0.54))
             let disc = CALayer()
             disc.position = p; art.addSublayer(disc)
-            let r = h*(look == .vinyl ? 0.38 : 0.205)
+            let r = h*0.205
             shape(circle(r), dark, in: disc, stroke: light.withAlphaComponent(0.56), width: h*0.002)
-            if look == .vinyl {
-                disc.opacity = 0.73
-                grooves(disc, radius: r)
-            } else {
-                let arc = shape(circle(r), nil, in: disc, stroke: light, width: 0.008*h)
-                arc.strokeStart = 0.32; arc.strokeEnd = 0.64
-                arc.shadowColor = light.cgColor; arc.shadowRadius = h*0.02; arc.shadowOpacity = 1
-                for i in 1...3 {
-                    shape(circle(r*(1+CGFloat(i)*0.17)), nil, in: disc, stroke: light.withAlphaComponent(0.18))
-                }
-                move(disc, "transform.rotation.z", 0, 2 * .pi, 55, loop: true)
+            let arc = shape(circle(r), nil, in: disc, stroke: light, width: 0.008*h)
+            arc.strokeStart = 0.32; arc.strokeEnd = 0.64
+            arc.shadowColor = light.cgColor; arc.shadowRadius = h*0.02; arc.shadowOpacity = 1
+            for i in 1...3 {
+                shape(circle(r*(1+CGFloat(i)*0.17)), nil, in: disc, stroke: light.withAlphaComponent(0.18))
             }
+            move(disc, "transform.rotation.z", 0, 2 * .pi, 55, loop: true)
         case .equalizer:
             for i in 0..<48 {
                 let x = (CGFloat(i)+0.5)*w/48
@@ -192,23 +186,6 @@ struct AlbumIllustrations {
         }
     }
 
-    private func grooves(_ disc: CALayer, radius r: CGFloat) {
-        let lines = CGMutablePath()
-        for i in 0..<21 { lines.addPath(circle(r*(0.39+CGFloat(i)*0.028))) }
-        shape(lines, nil, in: disc, stroke: light.withAlphaComponent(0.16), width: max(0.55, r*0.003))
-        for start: CGFloat in [0.12, 0.62] {
-            let shine = shape(circle(r*0.68), nil, in: disc, stroke: light.withAlphaComponent(0.08), width: r*0.57)
-            shine.strokeStart = start; shine.strokeEnd = start+0.065; shine.lineCap = .butt
-        }
-        let label = CALayer()
-        label.frame = CGRect(x: -r*0.34, y: -r*0.34, width: r*0.68, height: r*0.68)
-        label.backgroundColor = color.cgColor; label.cornerRadius = r*0.34
-        label.contents = cover; label.contentsGravity = .resizeAspectFill; label.masksToBounds = true
-        disc.addSublayer(label)
-        shape(circle(r*0.052), dark, in: disc, stroke: light, width: 1)
-        move(disc, "transform.rotation.z", 0, -2 * .pi, 36, loop: true)
-    }
-
     func ornament(_ look: Look, in parent: CALayer, center: CGPoint, radius r: CGFloat,
                   starts: [Double], born: CFTimeInterval) {
         let mark = CALayer()
@@ -217,9 +194,6 @@ struct AlbumIllustrations {
         mark.position = center
         parent.addSublayer(mark)
         switch look {
-        case .vinyl:
-            shape(circle(r), dark, in: mark, stroke: light)
-            grooves(mark, radius: r)
         case .sakura:
             blossom(mark, at: .zero, radius: r)
             move(mark, "transform.rotation.z", -0.25, 0.25, 3)

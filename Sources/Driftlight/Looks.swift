@@ -26,7 +26,7 @@ enum Look: String, CaseIterable {
     /// Drawn on a square grid, so never tilted.
     var upright: Bool { fixedLayout || self == .arcade || self == .terminal }
     /// The see-through things in a look's backdrop (stars, petals, bars) that stay when it is drawn over the wallpaper.
-    var hasProps: Bool { [.vinyl, .arcade, .stars, .bubbles, .fog, .equalizer, .sakura, .fireflies, .metro, .eclipse, .nocturne, .tide].contains(self) }
+    var hasProps: Bool { [.arcade, .stars, .bubbles, .fog, .equalizer, .sakura, .fireflies, .metro, .eclipse, .nocturne, .tide].contains(self) }
     var title: String {
         switch self {
         case .vinyl: return "Vinyl"
@@ -234,7 +234,8 @@ final class LookScene {
         if source == nil || youtube?.id != clipID || (clipID != nil && video != nil) { releaseVideo() }
         guard scenery != .classic || c.hit != nil, (!toks.isEmpty || source != nil || c.rest != nil), c.size.width > c.insets.left + c.insets.right + 100, c.size.height > c.insets.top + c.insets.bottom + 100 else { hide(); return }
         last = (scenery, c, cur, next, delays, roman, trans)
-        let eff: Backdrop = source != nil && c.mode == .wallpaper ? .takeover : c.mode
+        let desk = scenery == .vinyl && VinylRoom.shared.always  // the room is the desktop already
+        let eff: Backdrop = desk || (source != nil || scenery == .vinyl) && c.mode == .wallpaper ? .takeover : c.mode  // a room needs its walls
         self.born = born; scale = c.scale; reduce = c.reduce; mode = eff; accent = c.accent; palette = c.palette; self.quiet = quiet
         hitting = c.hit != nil  // its colours are used as they are
         cover = c.cover; curLook = look; edit = c.edit && !c.calm && !look.isAlbum && !look.stacks && !look.usesVideo; calm = c.calm; accent2 = otherTone(); rate = calm ? min(c.speed, 1) : c.speed; beatAmp = c.beat; cutOn = c.cut; pulseTargets = []; ribbon = nil; wordBoxes = []; script = look == .letter; chalk = look == .chalk; rounded = look.isCore && look != .marker && c.hit == nil; outlined = [.neon, .neonsign, .echo].contains(look)
@@ -276,7 +277,7 @@ final class LookScene {
         CATransaction.setDisableActions(true)
         let coverID = c.cover.map { Int(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0
         let sceneID = source.map { "video:" + $0.absoluteString } ?? "\(scenery.rawValue)|\(coverID)"
-        let key = scenery == .classic ? Self.classicKey(c.size, c.accent) : "\(LyricStage.title)|\(c.reduce)|\(sceneID)|\(eff.rawValue)|\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))"
+        let key = scenery == .vinyl ? "room|\(desk)|\(eff.rawValue)|\(area.integral)" : scenery == .classic ? Self.classicKey(c.size, c.accent) : "\(LyricStage.title)|\(c.reduce)|\(sceneID)|\(eff.rawValue)|\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))"
         if card == nil || key != cardKey { buildCard(source == nil ? scenery : .film); cardKey = key }
         shout = LyricStage.isShout(cur)
         feedVideo()
@@ -308,7 +309,8 @@ final class LookScene {
         if !quiet { phraseIndex = (phraseIndex + 1) % 4 }
         var block: CGFloat = 0
         if let hit = c.hit { buildHit(g, hit) } else { switch look {
-        case .vinyl, .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence: buildAlbumLine(g, look, toks)
+        case .vinyl: buildWallLine(g, toks)
+        case .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence: buildAlbumLine(g, look, toks)
         case .contact: buildPolaroid(g, strip: true)
         case .letters: buildLetters(g)
         case .frame: buildFrame(g)
@@ -650,7 +652,10 @@ final class LookScene {
             }
         }
         switch look {
-        case .vinyl, .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence, .contact: return albumArt(look, size: area.size)
+        case .vinyl:
+            if VinylRoom.shared.always { return CALayer() }
+            let l = RoomLayer(); l.frame = CGRect(origin: .zero, size: area.size); return l
+        case .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence, .contact: return albumArt(look, size: area.size)
         case .billboard, .collage, .solo, .arc, .rise, .drop, .stretch, .ramp, .warp, .marker, .prism, .cuts:  // the song's own colours
             return mesh(alpha: 1, dark: 0.5)
         case .ribbon, .flap: return calm()
@@ -3487,7 +3492,7 @@ final class LookScene {
 
     /// The large art is retained across lines. Only a few paths drift on the compositor.
     private var illustration: AlbumIllustrations {
-        AlbumIllustrations(color: accent, second: accent2, scale: scale, still: reduce, cover: cover)
+        AlbumIllustrations(color: accent, second: accent2, scale: scale, still: reduce)
     }
 
     private func albumArt(_ look: Look, size: CGSize) -> CALayer {
@@ -3560,6 +3565,32 @@ final class LookScene {
         return art
     }
 
+    /// Words painted on the wall of the vinyl room: dark on the sunlit plaster, warm and glowing by lamplight.
+    private func buildWallLine(_ g: CALayer, _ tokens: [(text: String, space: Bool, at: Int)]) {
+        let room = VinylRoom.shared, wall = RoomArt.wall(area.size, mode == .card ? .wide : room.framing), night = room.night
+        let f = flowFit(min(wall.height * 0.27, wall.width * 0.115), maxW: wall.width, maxH: wall.height * 0.8, weight: .semibold, lineK: 1.16, serif: true, gapK: 0.24, spaces: tokens.map { $0.space })
+        let spots: [(CGFloat, CGFloat)] = [(0, 0.62), (1, 0.5), (0, 0.3), (0.5, 0.75)], at = reduce ? (0.5, 0.5) : spots[phraseIndex % spots.count]
+        let wide = f.rowW.max() ?? 0, x0 = wall.minX + (wall.width - wide) * at.0, y = wall.minY + f.block / 2 + max(0, wall.height - f.block) * at.1
+        let key = keyWord(), plain = night ? NSColor(srgbRed: 1, green: 0.88, blue: 0.72, alpha: 1) : NSColor(srgbRed: 0.23, green: 0.15, blue: 0.10, alpha: 1)
+        let song = accent.usingColorSpace(.sRGB) ?? accent, strong = palette.isEmpty ? plain : (night ? song.blended(withFraction: 0.55, of: plain) : song.blended(withFraction: 0.62, of: plain)) ?? plain
+        for (r, row) in f.rows.enumerated() {
+            var left = x0 + (wide - f.rowW[r]) * at.0
+            for i in row {
+                if i != row.first && tokens[i].space { left += f.gap }
+                let word = CALayer(); word.position = CGPoint(x: left + f.widths[i] / 2, y: y + f.block / 2 - (CGFloat(r) + 0.5) * f.lineH)
+                left += f.widths[i]
+                for lit in [false, true] {
+                    let t = txt(words[i], f.size, (i == key ? strong : plain).withAlphaComponent(lit ? 0.94 : night ? 0.3 : 0.27), weight: .semibold, serif: true)
+                    t.l.position = .zero
+                    if night { t.l.shadowColor = NSColor(srgbRed: 1, green: 0.55, blue: 0.2, alpha: 1).cgColor; t.l.shadowOpacity = lit ? 0.75 : 0; t.l.shadowRadius = f.size * 0.16; t.l.shadowOffset = .zero } else { t.l.shadowOpacity = 0 }
+                    word.addSublayer(t.l)
+                    if lit && !done(i) { if LyricStage.sweep && !reduce { wipe(t.l, at: start(i), dur: spoken(i, chars: words[i].count)) } else { appear(t.l, start(i)) } }
+                }
+                g.addSublayer(word)
+            }
+        }
+    }
+
     /// Vary the point of focus across phrases. Keep the same anchor on a clock correction.
     private var phraseIndex = 0
     private func buildAlbumLine(_ g: CALayer, _ look: Look, _ tokens: [(text: String, space: Bool, at: Int)]) {
@@ -3568,9 +3599,9 @@ final class LookScene {
         let weight: NSFont.Weight = serif ? .medium : [.cadence, .equalizer].contains(look) ? .heavy : .semibold
         let unit = min(u, w*0.78)
         let size = unit * (look == .cadence ? 0.148 : 0.111)
-        let f = flowFit(size, maxW: w * (look == .vinyl ? 0.56 : 0.71), maxH: u * 0.43,
+        let f = flowFit(size, maxW: w * 0.71, maxH: u * 0.43,
                         weight: weight, lineK: 1.24, serif: serif, gapK: 0.23, spaces: tokens.map { $0.space })
-        let offset = look == .vinyl || look == .eclipse
+        let offset = look == .eclipse
         let anchors: [CGFloat] = offset ? [0.35, 0.40, 0.33, 0.43] : [0.33, 0.67, 0.40, 0.62]
         let x = reduce ? w*(offset ? 0.38 : 0.5) : w * anchors[phraseIndex]
         let y = reduce ? u*0.56 : u * [0.74, 0.42, 0.36, 0.68][phraseIndex % 4]
@@ -3624,11 +3655,11 @@ final class LookScene {
                     slide(word, kinetic ? "position.x" : "position.y", from: kinetic ? (r%2 == 0 ? -1 : 1)*f.size*0.68 : -f.size*0.38,
                           at: delay, dur: kinetic ? 0.26 : 0.52)
                 }
-                if !done(i) && [.vinyl, .metro, .equalizer].contains(look) {
+                if !done(i) && [.metro, .equalizer].contains(look) {
                     let a = CAKeyframeAnimation(keyPath: look == .metro ? "position.x" : "transform.scale")
                     a.isAdditive = look == .metro
                     if look == .metro { a.values = [-f.size*0.10, 0, 0] }
-                    else { a.values = [1, look == .vinyl ? 1.045 : 1.09, 1] }
+                    else { a.values = [1, 1.09, 1] }
                     a.keyTimes = [0, 0.35, 1]; a.duration = min(0.65, max(0.2, end(i)-start(i)))
                     a.beginTime = born + start(i); a.calculationMode = .cubic
                     word.add(a, forKey: "accent")

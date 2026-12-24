@@ -92,7 +92,7 @@ edit("Sources/Vorssaint/Services/Cleaner/CleanerSupport.swift",
 # the fan helper runs as root and only answers an app signed by the same team
 edit("Sources/Vorssaint/Services/FanControl/FanControlXPC.swift", ('static let teamID = "3D485NHW29"', f'static let teamID = "{team}"'))
 
-for name in ("DriftlightHost.swift", "../Sources/Driftlight/Shared/UnifiedSidebar.swift"):
+for name in ("DriftlightHost.swift", "PadEngine.swift", "PadRunner.swift", *(f"../Sources/Driftlight/Shared/{n}.swift" for n in ("UnifiedSidebar", "Pad", "PadPicture", "PadTemplates", "Knock"))):
     f = pathlib.Path(__file__).parent / name; (src / "App" / f.name).write_text(f.read_text())
 
 # 2. build script: our name everywhere, the official one's identity block used for ours
@@ -103,7 +103,7 @@ edit("build.sh",
 
 # 3. identifiers and names
 for p in list((root / "Sources").rglob("*.swift")) + list((root / "Resources").rglob("*.plist")) + list((root / "Resources").rglob("*.strings")):
-    if p.name in ("DriftlightHost.swift", "UnifiedSidebar.swift", "BundleMigration.swift", "UpdateInstallerSupport.swift"): continue
+    if p.name in ("DriftlightHost.swift", "UnifiedSidebar.swift", "PadEngine.swift", "PadRunner.swift", "BundleMigration.swift", "UpdateInstallerSupport.swift"): continue
     s = old = p.read_text(encoding="utf8")
     s = s.replace("com.vorssaint.utils", ID).replace("vorssaint-new-file\"", "driftlight-new-file\"").replace("vorssaint-new-file<", "driftlight-new-file<")
     name = lambda t: re.sub(r"(?<![A-Za-z0-9_./\-©])(?<!© 2026 )Vorssaint(?![A-Za-z0-9_])(?!\.(?:app|Pasteboard|launch))", NAME, t)

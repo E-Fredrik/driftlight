@@ -12,10 +12,14 @@ Tools/build.sh  # Vorssaint's tools, packed too (the first time downloads their 
 .build/release/Driftlight --test-workshop
 .build/release/Driftlight --test-screens
 .build/release/Driftlight --test-storage
+.build/release/Driftlight --test-pad
+.build/release/Driftlight --test-knock
+.build/release/Driftlight --test-vinyl
 app=build/Driftlight.app
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Driftlight "$app/Contents/MacOS/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
+cp -R Resources/Vinyl "$app/Contents/Resources/"  # the vinyl room, made by scripts/vinyl-room.py
 mkdir -p "$app/Contents/Helpers"
 for helper in Notch/build/Halo.app "Tools/build/Driftlight Tools.app"; do  # each keeps its own signature
   ditto "$helper" "$app/Contents/Helpers/$(basename "$helper")"

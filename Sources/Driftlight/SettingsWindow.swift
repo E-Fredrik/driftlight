@@ -83,6 +83,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             case "closed": self.handedOver = false
             case "restart": ToolsApp.restart()
             case "quit": NSApp.terminate(nil)
+            case "do": self.app.pad(h.page)  // a button or a knock; only these few harmless words mean something
             default: break
             }
         }
@@ -100,25 +101,26 @@ private final class EscapableWindow: NSWindow {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case wallpaper = "Wallpaper", lyrics = "Lyrics", looks = "Looks", videos = "Music videos", sound = "Sound", menuBar = "Menu bar", notch = "Notch", tools = "Tools", storage = "Storage", app = "App"
+    case wallpaper = "Wallpaper", lyrics = "Lyrics", looks = "Looks", vinyl = "Vinyl room", videos = "Music videos", sound = "Sound", menuBar = "Menu bar", notch = "Notch", pad = "Control pad", knock = "Knock", tools = "Tools", storage = "Storage", app = "App"
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .wallpaper: "photo.fill"; case .lyrics: "quote.bubble.fill"; case .looks: "wand.and.stars"; case .videos: "film.fill"; case .sound: "waveform"
-        case .menuBar: "menubar.rectangle"; case .notch: "rectangle.topthird.inset.filled"; case .tools: "wrench.and.screwdriver.fill"; case .storage: "internaldrive.fill"; case .app: "gearshape.fill"
+        case .wallpaper: "photo.fill"; case .lyrics: "quote.bubble.fill"; case .looks: "wand.and.stars"; case .vinyl: "opticaldisc.fill"; case .videos: "film.fill"; case .sound: "waveform"
+        case .menuBar: "menubar.rectangle"; case .notch: "rectangle.topthird.inset.filled"; case .pad: "rectangle.and.hand.point.up.left.fill"; case .knock: "hand.tap.fill"; case .tools: "wrench.and.screwdriver.fill"; case .storage: "internaldrive.fill"; case .app: "gearshape.fill"
         }
     }
     /// Words people may search for that are on the page but not in its name.
     var keywords: [String] {
         switch self {
         case .wallpaper: ["Workshop", "Wallpaper Engine", "Steam", "library"]; case .lyrics: ["Romanize", "Translate", "Timing", "screens", "jump", "lock screen"]
-        case .looks: ["Auto", "Energy", "Backdrop", "Calm motion", "beat"]; case .videos: ["YouTube", "download", "folder"]; case .sound: ["Karaoke", "vocals", "wave"]
+        case .looks: ["Auto", "Energy", "Backdrop", "Calm motion", "beat"]; case .vinyl: ["turntable", "record player", "tonearm", "lamp", "album cover", "framing"]; case .videos: ["YouTube", "download", "folder"]; case .sound: ["Karaoke", "vocals", "wave"]
         case .menuBar: ["CPU", "GPU", "memory", "RAM", "temperature", "power", "fan", "network", "names", "columns"]
         case .notch: ["Moods", "eLearn", "weather", "calendar", "haptics", "glow", "widget", "downloads", "screenshots", "playlist", "song title"]
+        case .pad: ["trackpad", "gesture", "slider", "volume", "brightness", "buttons", "shapes", "draw", "template", "haptics"]; case .knock: ["palm rest", "tap", "double knock", "accelerometer", "shortcut"]
         case .tools: ["Vorssaint", "icon"]; case .storage: ["System Data", "clean", "delete", "cache", "disk", "Xcode", "simulator"]; case .app: ["login", "battery", "quit", "shortcut", "lock screen"]
         }
     }
-    static let sections: [SideSection] = [("Desktop", [Self.wallpaper, .lyrics, .looks, .videos, .sound]), ("Mac", [.menuBar, .notch, .storage]), ("Driftlight", [.tools, .app])]
+    static let sections: [SideSection] = [("Desktop", [Self.wallpaper, .lyrics, .looks, .vinyl, .videos, .sound]), ("Mac", [.menuBar, .notch, .pad, .knock, .storage]), ("Driftlight", [.tools, .app])]
         .map { SideSection(title: $0.0, pages: $0.1.map { SidePage(id: $0.rawValue, title: $0.rawValue, icon: $0.icon, keywords: $0.keywords) }) }
 }
 
@@ -213,10 +215,13 @@ struct SettingsView: View {
                     case .wallpaper: WallpaperBrowser(model: model)
                     case .lyrics: LyricsPage(model: model)
                     case .looks: LooksPage(model: model)
+                    case .vinyl: VinylPage(model: model)
                     case .videos: VideosPage(model: model)
                     case .sound: SoundPage(model: model)
                     case .menuBar: MenuBarPage(model: model)
                     case .notch: NotchPage(model: model)
+                    case .pad: PadPage(model: model)
+                    case .knock: KnockPage(model: model)
                     case .tools: ToolsPage(model: model)
                     case .storage: StoragePage()
                     case .app: AppPage(model: model)
@@ -254,7 +259,7 @@ private struct NowPlaying: View {
 }
 
 /// A switch with an optional line saying what it changes.
-private struct Switch: View {
+struct Switch: View {
     let title: String, note: String?
     @Binding var on: Bool
     init(_ title: String, _ note: String? = nil, _ on: Binding<Bool>) { self.title = title; self.note = note; _on = on }
@@ -266,7 +271,7 @@ private struct Switch: View {
     }
 }
 
-private struct SettingsForm<Content: View>: View {
+struct SettingsForm<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View { Form { content }.formStyle(.grouped).scrollContentBackground(.hidden).padding(.horizontal, 8) }
 }
@@ -402,6 +407,27 @@ private struct LooksPage: View {
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
+            }
+        }
+    }
+}
+
+private struct VinylPage: View {
+    @ObservedObject var model: SettingsModel
+    private var app: App { model.app }
+    var body: some View {
+        SettingsForm {
+            Section {
+                Switch("Vinyl room on the desktop", "Takes the wallpaper's place. The record is the song that plays in Spotify or Music", model.flag("vinylRoom"))
+                if RoomArt.folder == nil { Text("The room's pictures are missing from this build. Run build.sh.").foregroundStyle(.orange) }
+            } footer: { Text("Without this switch the room still comes up as the Vinyl look, see Looks.") }
+            Section {
+                Picker("Light", selection: model.bind({ app.vinylLight }, app.setVinylLight)) { Text("With light and dark mode").tag("auto"); Text("Daylight").tag("day"); Text("Lamplight").tag("night") }
+                Picker("Framing", selection: model.bind({ VinylRoom.shared.framing }, app.setVinylFraming)) { ForEach(RoomFraming.allCases, id: \.self) { Text($0.title).tag($0) } }
+            }
+            Section {
+                Switch("Use the record player", "Click the record to play or pause, drag the arm to another place in the song, click the lamp for day or night", model.flag("vinylTouch"))
+                Switch("Lyrics on the wall", "The same switch as Show lyrics", model.flag("lyrics"))
             }
         }
     }
@@ -759,9 +785,9 @@ func testSwitches(_ out: URL) -> Never {
     check(all.flatMap(\.pages).count == SettingsPage.allCases.count + 1 && Set(all.flatMap(\.pages).map(\.id)).count == SettingsPage.allCases.count + 1, "every page is in the list once")
     check(SettingsPage.allCases.allSatisfy { NSImage(systemSymbolName: $0.icon, accessibilityDescription: nil) != nil }, "page icons exist")
     check(SideList.filter(all, "karaoke").flatMap(\.pages).map(\.title) == ["Sound"] && SideList.filter(all, "snap edges").flatMap(\.pages).map(\.id) == ["tool:a"] && SideList.filter(all, "zzz").isEmpty && SideList.filter(all, "  ") == all, "search finds what is on a page")
-    for page in [SettingsPage.wallpaper, .lyrics, .menuBar, .notch, .tools, .storage] {
+    for page in [SettingsPage.wallpaper, .lyrics, .vinyl, .menuBar, .notch, .pad, .knock, .tools, .storage] {
         model.page = page
-        let size = NSRect(origin: .zero, size: UnifiedWindow.usual), w = NSWindow(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false), v = NSHostingView(rootView: SettingsView(model: model))
+        let size = NSRect(origin: .zero, size: page == .pad || page == .knock ? NSSize(width: 920, height: 1500) : UnifiedWindow.usual), w = NSWindow(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false), v = NSHostingView(rootView: SettingsView(model: model))
         w.contentView = v; v.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         if let rep = v.bitmapImageRepForCachingDisplay(in: size) { v.cacheDisplay(in: size, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(page.id + ".png")) }

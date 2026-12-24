@@ -11,6 +11,9 @@ Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, n
 - **Lock screen.** macOS gives apps no way to play video there, so Driftlight sets a still frame of the wallpaper as the desktop picture, and the lock screen shows it. This replaces your desktop picture and is not restored on quit; the menu has a toggle.
 - **Wallpaper browser.** Search Wallpaper Engine's Steam Workshop with Steam's own filters (genre, type, age rating, resolution), sort it, and see the wallpapers you are subscribed to. Downloading needs Valve's `steamcmd` and a Steam account that owns Wallpaper Engine. Only video and web wallpapers can play on a Mac.
 - **Lyrics across screens.** With two or more touching displays, a line travels over the edge the screens share in its own look: words leap over one by one, sometimes letter by letter, and ribbons, highlighters and cards follow like cloth in the wind. Strips such as Marquee and Karaoke run on across both screens.
+- **Vinyl room.** A desk with a record player in place of the wallpaper: the playing album stands beside it and lies on the platter, the arm follows the song, and every song played since Driftlight opened adds its sleeve to a pile, up to 24. Daylight or lamplight, three framings, lyrics on the wall. Click the record to play or pause, drag the arm to seek, click the lamp for day or night. The pictures are rendered by `scripts/vinyl-room.py` with Blender.
+- **Control pad.** Hold a key (right Option to start with) and the trackpad's edges become sliders for volume, brightness and more, its top edge a row of up to eight buttons, and its middle a place to draw shapes that run actions. Layouts per app, 42 templates, and an indicator that grows out of the notch.
+- **Knock.** Knock on the palm rest, left or right, one to three times, to run an action. Needs a MacBook whose motion sensor can be read (tried on an M5 MacBook Pro) and a short round of practice knocks to tell the sides apart.
 - **Storage page.** Shows what fills "System Data" and lets you delete it piece by piece. Nothing is scanned or deleted until you ask.
 - **Power hits.** Short shouted lines ("RUDE!", "Stop!") slam in at full size over whatever lyric look is on. Off with Reduce Motion or the Looks page switch.
 - **Loop converter.** Turn an image, GIF or video into a seamless loop (`scripts/make-loop.sh`).
@@ -19,14 +22,14 @@ Built and tested on macOS 27.2 (Apple silicon) only. It is a personal project, n
   - animated words in changing screen zones and on curves, with a left-to-right fill as each word is sung and a highlighter on a few key words
   - pinyin, romaji, Hangul and other romanization under lines in scripts without an alphabet
   - an English translation line, translated on your Mac with Apple's Translation framework
-  - accent colors taken from the album cover (Spotify only)
+  - accent colors taken from the album cover
   - a frequency wave and optional beat pulses. Automatic motion follows tempo and the spacing between sung words. Choose Chill, Balanced or Hype to set the pace manually.
 
 ## Lyric looks
 
 Choose **Lyric look** to pin a design or use **Looks played by Auto** to select which designs rotate. Nocturne draws a moon above moving ridges. Silk tide lifts words over flowing lines. Hush settles gently into focus and Cadence gives each word a rhythmic lift. Photo strip uses the cover when available and illustrated frames otherwise. Photo strip, Polaroid, Collage and Stickers retain two previous phrases when motion is enabled.
 
-Vinyl spins the album cover at the centre of a record. Last train follows a passing train across a layered skyline. Cherry blossom and Fireflies add gentle movement at the edges of the scene. Eclipse pairs curved lettering with a luminous rim. Soundcheck follows the frequency wave when audio levels are available and uses a gentle repeating animation otherwise. In wallpaper mode each of these looks uses a small ornament above the words.
+Vinyl shows the vinyl room for a few lines, with the words on its wall. Last train follows a passing train across a layered skyline. Cherry blossom and Fireflies add gentle movement at the edges of the scene. Eclipse pairs curved lettering with a luminous rim. Soundcheck follows the frequency wave when audio levels are available and uses a gentle repeating animation otherwise. In wallpaper mode each of these looks uses a small ornament above the words.
 
 Full screen takeover keeps the artwork behind the menu bar while fitting lyrics inside the usable display. Text over the wallpaper uses a smaller moving area. Romanization and English appear with the current line when available and enabled. They take the place of the next line preview.
 

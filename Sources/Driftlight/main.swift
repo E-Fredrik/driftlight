@@ -78,6 +78,7 @@ final class WallpaperWindow: NSWindow {
     var looper: AVPlayerLooper?
     var guardObs: NSKeyValueObservation?
     var web: WKWebView?
+    private(set) var room: RoomView?  // the vinyl room as the desktop
     var item: Item?
     var playing = false
     var covered = false  // an app window fills this screen (only tracked when that setting is on)
@@ -131,7 +132,15 @@ final class WallpaperWindow: NSWindow {
         pv.pl.player = nil
         web?.removeFromSuperview(); web = nil
         stage.scene.hide()
+        setRoom(false, touch: false)
         close()
+    }
+
+    /// The vinyl room instead of the wallpaper. The wallpaper is not played behind it.
+    func setRoom(_ on: Bool, touch: Bool) {
+        if on, room == nil { let r = RoomView(frame: pv.frame); r.autoresizingMask = [.width, .height]; contentView!.addSubview(r, positioned: .below, relativeTo: stage); room = r }
+        if !on { room?.removeFromSuperview(); room = nil }
+        room?.touch = touch
     }
 
     /// Live wallpaper off: only the lyrics are drawn, over the Mac's own desktop picture.
@@ -285,6 +294,8 @@ final class LyricStage: NSView {
     static var syncScreens = true
     static var calm = true  // looks use gentle motion: no zoom, beat pulses, flicker or spins
     private var director: LookDirector { Self.syncScreens ? Self.sharedDirector : ownDirector }
+    /// The next redraw of the same line picks another look.
+    func skipLook() { director.left = 0; director.lastCur = "" }
     func resetLocalRotation() { ownDirector.song = ""; ownDirector.left = 0; ownDirector.bag = [] }
     private var sungForce: CGFloat = 1  // extra hit for a shout line
 
@@ -347,6 +358,7 @@ final class LyricStage: NSView {
 
     /// The look for this line: the menu's choice, or in auto mode one that changes every 3-5 lines and fits the music.
     private func pickLook(_ cur: String, tempo: Tempo) -> Look {
+        if VinylRoom.shared.always { return .vinyl }
         let reel = Self.lookChoice == "reel"  // fast cuts: a new look every 1-2 lines
         let dedicated = Self.lookChoice == "musicVideo" && VideoLibrary.shared.url != nil  // a video look with no video is a black screen
         if Self.lookChoice != "auto" && !reel && !dedicated {
@@ -1287,6 +1299,9 @@ final class Lyrics {
     var onPlaying: (Bool) -> Void = { _ in }
     var onTitle: (String) -> Void = { _ in }
     var onRate: (Double?) -> Void = { _ in }  // sung syllables per second: a tempo hint when the audio cannot be heard
+    var onSong: (String, String, Double, Double) -> Void = { _, _, _, _ in }  // title, artist, length and place in seconds
+    /// Off: only the song is followed, for the vinyl room. No lyrics are looked up.
+    var wordsWanted = true
     var onRetime: ([Double]) -> Void = { _ in }  // the clock moved a little mid-line: new word times for the line on screen
     var romanize = true
     /// Seconds the lyrics run ahead of the player (negative = behind). Bluetooth audio arrives 0.1 to 0.3s after the player's
@@ -1307,6 +1322,7 @@ final class Lyrics {
     private var cache: [String: Track] = [:]
     private var base = Date(), key = ""
     private var app = "Spotify"
+    private var song = ("", ""), seconds = 0.0
     private var fastTicks = 0  // after a track change, re-check the player's position soon, in case the event carried a stale one
     private var fetching = Set<String>()
     private var emitted = -2  // index of the line last shown, so ticks do not replay its animation
@@ -1352,15 +1368,18 @@ final class Lyrics {
         let k = "\(artist)|\(name)"
         // same track = resume or seek: ask the player where it really is instead of trusting the event
         base = Date().addingTimeInterval(-(k == key ? (Lyrics.position(of: app) ?? pos) : pos))
+        seconds = ms / 1000; onSong(name, artist, seconds, Date().timeIntervalSince(base))
         if k == key {
             schedule(force: true)
+            guard wordsWanted else { return }
             if lines.isEmpty { loadLyrics(k, name, artist, ms / 1000) }  // an earlier fetch failed or the song just has none: try again
             return
         }
-        VideoLibrary.shared.select(VideoSong(artist: artist, title: name), seconds: ms / 1000)
-        key = k; emitted = -2; fastTicks = 3; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([]); onRate(nil)
+        if wordsWanted { VideoLibrary.shared.select(VideoSong(artist: artist, title: name), seconds: ms / 1000) }
+        song = (name, artist); key = k; emitted = -2; fastTicks = 3; timer?.invalidate(); lines = []; words = []; trans = []; onLine("", "", [], "", ""); onPalette([]); onRate(nil)
         if VideoLibrary.shared.url != nil { schedule(force: true) }
         Lyrics.fetchPalette(app: app) { [weak self] p in if self?.key == k { self?.onPalette(p) } }
+        guard wordsWanted else { return schedule() }
         if let c = cache[k] { load(c); resync(); schedule(force: true); translateTrack(); return }
         loadLyrics(k, name, artist, ms / 1000)
     }
@@ -1438,6 +1457,7 @@ final class Lyrics {
         }
         guard abs(e - pos) > 0.2 else { return false }  // Spotify's position is smooth to a few ms, so a 0.2s error is real
         base = Date().addingTimeInterval(-pos)
+        if !key.isEmpty { onSong(song.0, song.1, seconds, pos) }  // paused: a seek is no reason to turn the record
         if abs(e - pos) > 0.7 { return true }  // a jump replays the line
         if emitted >= 0, emitted < lines.count { onRetime(wordDelays(emitted, clock)) }  // a small drift re-times it in place
         return false
@@ -1447,6 +1467,7 @@ final class Lyrics {
         timer?.invalidate()
         guard !lines.isEmpty || VideoLibrary.shared.url != nil else {
             if force { onLine("", "", [], "", "") }
+            if !key.isEmpty, VinylRoom.shared.always { follow() }  // no lines to wake up for, but the arm has to know about a seek
             return
         }
         let e = clock
@@ -1543,6 +1564,14 @@ final class Lyrics {
     /// Colours of the playing album's cover (Spotify only: Music.app gives raw artwork data, not a URL). The URL comes from the
     /// player, so only Spotify's own image host is fetched.
     static func fetchPalette(app: String, done: @escaping ([NSColor]) -> Void) {
+        if app == "Music" {  // hands the picture over itself
+            DispatchQueue.main.async {
+                let d = NSAppleScript(source: "tell application \"Music\" to return raw data of artwork 1 of current track")?.executeAndReturnError(nil).data
+                guard let d, let p = palette(from: d), let img = NSImage(data: d)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+                LyricStage.cover = img; done(p)
+            }
+            return
+        }
         guard app == "Spotify",
               let str = NSAppleScript(source: "tell application \"Spotify\" to return artwork url of current track")?.executeAndReturnError(nil).stringValue,
               let url = URL(string: str), url.scheme == "https", url.host?.hasSuffix("scdn.co") == true else { return }
@@ -1602,6 +1631,26 @@ final class Lyrics {
     }
 
     func redraw() { schedule(force: true) }
+    /// Without lyrics there are no ticks that would notice a seek, so look at the player now and then.
+    private func follow() {
+        timer?.invalidate()
+        timer = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.resync() }
+        timer?.tolerance = 1
+    }
+    /// The player to talk to: the one that played last if it is open, else the other. A closed one is never opened.
+    private var player: String? {
+        func open(_ a: String) -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: a == "Spotify" ? "com.spotify.client" : "com.apple.Music").isEmpty }
+        return [app, app == "Spotify" ? "Music" : "Spotify"].first(where: open)
+    }
+    func playPause() { if let player { NSAppleScript(source: "tell application \"\(player)\" to playpause")?.executeAndReturnError(nil) } }
+
+    /// Moves the playing song. Only a player that is open is asked.
+    func seek(_ seconds: Double) {
+        guard let player else { return }
+        NSAppleScript(source: "tell application \"\(player)\" to set player position to \(Int(max(0, seconds)))")?.executeAndReturnError(nil)
+        resync(); schedule(force: true)
+    }
+    func skip(_ by: Double) { if let player, let p = Lyrics.position(of: player) { seek(p + by) } }
 
     /// Translate the whole song to English once, on this Mac (Apple's Translation framework: no network, nothing leaves the
     /// machine). Needs the song's language installed under System Settings > General > Language & Region > Translation Languages.
@@ -1807,10 +1856,12 @@ final class App: NSObject, NSApplicationDelegate {
         CFRunLoopAddSource(CFRunLoopGetMain(), powerSrc, .defaultMode)
 
         lyrics.romanize = flag("roman", true)
-        lyrics.onPalette = { LyricStage.palette = $0; if $0.isEmpty { LyricStage.cover = nil } }
+        lyrics.onPalette = { LyricStage.palette = $0; if $0.isEmpty { LyricStage.cover = nil } else { VinylRoom.shared.put(LyricStage.cover) } }
+        lyrics.onSong = { VinylRoom.shared.play($0, $1, seconds: $2, at: $3) }
+        startRoom()
         lyrics.onTitle = { LyricStage.title = LyricStage.bare($0) }
         lyrics.onRate = { [weak self] r in self?.rate = r; self?.bpm = nil; self?.updateTempo() }
-        lyrics.onPlaying = { [weak self] p in self?.playerPlaying = p; self?.updateTap() }
+        lyrics.onPlaying = { [weak self] p in self?.playerPlaying = p; self?.updateTap(); if !p { VinylRoom.shared.pause() } }
         lyrics.translate = flag("translate", true)
         lyrics.offset = d.double(forKey: "lyricOffset")
         updateTempo()
@@ -1840,7 +1891,7 @@ final class App: NSObject, NSApplicationDelegate {
             self.lockOverlay.setLyric(c, nx)
             DistributedNotificationCenter.default().postNotificationName(Notification.Name("dev.driftlight.line"), object: c, userInfo: nil, deliverImmediately: true)  // Halo's notch
         }
-        if flag("lyrics", true) { lyrics.start(); lyrics.syncNow() }
+        listen()
 
         if CommandLine.arguments.contains("--test-translate"), #available(macOS 26.0, *) {  // which languages can this app translate right now?
             Task { @MainActor in
@@ -1897,7 +1948,8 @@ final class App: NSObject, NSApplicationDelegate {
 
     func rebuild() {
         windows.forEach { $0.retire() }
-        windows = isOn("wallpaper") || isOn("lyrics") ? NSScreen.screens.map(WallpaperWindow.init) : []
+        windows = isOn("wallpaper") || isOn("lyrics") || isOn("vinylRoom") ? NSScreen.screens.map(WallpaperWindow.init) : []
+        windows.forEach { $0.setRoom(isOn("vinylRoom"), touch: isOn("vinylTouch")) }
         if !isOn("wallpaper") { windows.forEach { $0.clear() } } else if let c = current { windows.forEach { $0.show(c) } }
         checkCovered()
         refresh()
@@ -1914,9 +1966,11 @@ final class App: NSObject, NSApplicationDelegate {
         let ok = !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
         windows.forEach {
-            $0.setPlaying(ok && !$0.covered)
+            $0.setPlaying(ok && !$0.covered && $0.room == nil)
             $0.stage.scene.videoEnabled = ok && !$0.covered
         }  // no occlusion gating: Space switches flip it and caused random pauses
+        VinylRoom.shared.awake = !locked && !asleep
+        VinylRoom.shared.still = !ok || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         updateTap()
     }
 
@@ -1965,7 +2019,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard #available(macOS 14.2, *) else { return }
         // karaoke is sound, not wallpaper: it keeps going when the screen is covered, locked or saving power
         let karaoke = flag("karaoke", false) && playerPlaying && !asleep
-        let wave = flag("wave", true) && windows.contains { !$0.covered } && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let wave = flag("wave", true) && isOn("lyrics") && windows.contains { !$0.covered } && !locked && !asleep && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !(flag("pauseOnBattery", false) && onBattery())
         if !karaoke && !(playerPlaying && wave) {
             (tap as? AudioTap)?.stop()
@@ -2061,7 +2115,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     // MARK: settings (called by the window)
 
-    static let startsOff: Set = ["pauseOnBattery", "thump", "pauseCovered", "karaoke", "lookBeat"]
+    static let startsOff: Set = ["vinylRoom", "pauseOnBattery", "thump", "pauseCovered", "karaoke", "lookBeat"]
     func isOn(_ k: String) -> Bool { flag(k, !Self.startsOff.contains(k)) }
 
     func set(_ k: String, _ on: Bool) {
@@ -2072,8 +2126,12 @@ final class App: NSObject, NSApplicationDelegate {
         if k == "lyrics", !on { d.set(false, forKey: "karaoke") }
         switch k {
         case "lyrics":
-            if on { lyrics.start(); lyrics.syncNow() } else { lyrics.stop() }
-            if !isOn("wallpaper") { rebuild() }  // then the lyrics are the only reason for a window
+            listen()
+            if !isOn("wallpaper") && !isOn("vinylRoom") { rebuild() }  // then the lyrics are the only reason for a window
+        case "vinylRoom":
+            VinylRoom.shared.always = on
+            listen(); rebuild()
+        case "vinylTouch": windows.forEach { $0.setRoom(isOn("vinylRoom"), touch: on) }
         case "wallpaper":
             rebuild()
             if on, isOn("lockStill"), let c = current { setLockStill(c) }
@@ -2093,6 +2151,30 @@ final class App: NSObject, NSApplicationDelegate {
         }
         refresh()
     }
+    /// Follows the player for the lyrics, or for the record in the vinyl room.
+    private func listen() {
+        lyrics.stop()
+        lyrics.wordsWanted = isOn("lyrics")
+        if isOn("lyrics") || isOn("vinylRoom") { lyrics.start(); lyrics.syncNow() }
+    }
+    func startRoom() {
+        let room = VinylRoom.shared
+        room.always = isOn("vinylRoom"); room.framing = RoomFraming(rawValue: d.string(forKey: "vinylFraming") ?? "") ?? .wide
+        room.onSeek = { [weak self] in VinylRoom.shared.moved(to: $0); self?.lyrics.seek($0) }
+        room.onToggle = { [weak self] in self?.lyrics.playPause() }
+        room.onLamp = { [weak self] in self?.setVinylLight(VinylRoom.shared.night ? "day" : "night") }
+        lightRoom()
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { [weak self] _ in self?.lightRoom() }
+    }
+    var vinylLight: String { d.string(forKey: "vinylLight") ?? "auto" }  // auto: with the Mac's light and dark mode
+    func setVinylLight(_ v: String) { d.set(v, forKey: "vinylLight"); lightRoom(); panel.model?.changed() }
+    private func lightRoom() {
+        let night = vinylLight == "night" || vinylLight == "auto" && UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        guard night != VinylRoom.shared.night else { return }
+        VinylRoom.shared.night = night
+        lyrics.redraw()  // the words on the wall change with the light
+    }
+    func setVinylFraming(_ f: RoomFraming) { d.set(f.rawValue, forKey: "vinylFraming"); VinylRoom.shared.framing = f; windows.forEach { $0.room?.placePads() }; lyrics.redraw() }
     func setStyle(_ id: String) {
         d.set(id, forKey: "style")
         updateTempo()
@@ -2133,6 +2215,24 @@ final class App: NSObject, NSApplicationDelegate {
         d.set(v, forKey: "lyricOffset")
         lyrics.offset = v
         lyrics.redraw()
+    }
+    /// Asked for with the control pad or a knock.
+    func pad(_ what: String) {
+        switch what {
+        case "nextLook":
+            if ["auto", "musicVideo", "reel"].contains(LyricStage.lookChoice) { windows.forEach { $0.stage.skipLook() }; lyrics.redraw(); break }
+            let all = Look.allCases.filter { !$0.usesVideo && !autoOff.contains($0.rawValue) }
+            if let i = all.firstIndex(where: { $0.rawValue == LyricStage.lookChoice }) { setLook(all[(i + 1) % all.count].rawValue) } else if let f = all.first { setLook(f.rawValue) }
+        case "lyrics", "karaoke": set(what, !isOn(what))
+        case "vinyl": set("vinylRoom", !isOn("vinylRoom"))
+        case "lyricsEarlier", "lyricsLater": setOffset(min(0.5, max(-0.3, ((lyrics.offset + (what == "lyricsEarlier" ? 0.1 : -0.1)) * 10).rounded() / 10)))
+        case "nextWallpaper":
+            let all = Library.items(), i = all.firstIndex { $0.dir == current?.dir } ?? -1
+            if !all.isEmpty { select(all[(i + 1) % all.count]) }
+        case "later in song", "earlier in song": lyrics.skip(what.hasPrefix("later") ? 5 : -5)
+        default: break
+        }
+        panel.model?.changed()
     }
     func downloadLanguage(_ id: String) {
         guard #available(macOS 15.0, *), let lang = needed[id] else { return }
@@ -2195,6 +2295,13 @@ if let i = args.firstIndex(of: "--login") {  // --login [on|off]: change or show
     print("open at login:", LoginItem.isOn ? "on" : "off"); exit(0)
 }
 if args.contains("--test-rhyme") { exit(testRhyme() ? 0 : 1) }
+if args.count > 2, args[1] == "--photo-pad" { exit(MainActor.assumeIsolated { photoPad(URL(fileURLWithPath: args[2])) } ? 0 : 1) }
+if args.contains("--test-pad") { exit(testPad() ? 0 : 1) }
+if args.contains("--test-vinyl") { exit(testVinyl() ? 0 : 1) }
+if args.count > 2, args[1] == "--test-room" { testRoom(URL(fileURLWithPath: args[2])) }
+if args.count > 2, args[1] == "--live-room" { liveRoom(args) }
+if args.count > 2, args[1] == "--photo-vinyl" { exit(photoVinyl(args) ? 0 : 1) }
+if args.contains("--test-knock") { exit(testKnock() ? 0 : 1) }
 if let i = args.firstIndex(of: "--test-video-search"), args.count > i + 2 {  // --test-video-search <artist> <title> [seconds]: the real yt-dlp search
     let song = VideoSong(artist: args[i + 1], title: args[i + 2])
     let seconds = args.count > i + 3 ? Double(args[i + 3]) ?? 0 : 0

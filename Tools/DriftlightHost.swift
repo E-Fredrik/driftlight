@@ -23,6 +23,10 @@ enum DriftlightHost {
         if let i = CommandLine.arguments.firstIndex(of: "--key-check"), i + 1 < CommandLine.arguments.count {
             try? keyReport().write(toFile: CommandLine.arguments[i + 1], atomically: true, encoding: .utf8); exit(0)
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--pad-check"), i + 1 < CommandLine.arguments.count {
+            _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
+            PadEngine.shared.check(to: CommandLine.arguments[i + 1], listen: CommandLine.arguments.dropFirst(i + 2).first.flatMap(Double.init) ?? 5); exit(0)
+        }
         guard isPacked, !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) else { return }
         guard running(hostID) != nil, running(originalID) == nil else { exit(0) }  // two of these would fight over the mouse and the keys
         importOnce()
@@ -137,6 +141,8 @@ enum DriftlightHost {
             case "keys": openKeySettings()
             case "alt tab on": altTab(true)
             case "alt tab off": altTab(false)
+            case "pad": PadEngine.shared.read()
+            case "teach": PadEngine.shared.teach(h.page)
             case "icon on": UserDefaults.standard.set(false, forKey: "driftlightHidesIcon")
             case "icon off": UserDefaults.standard.set(true, forKey: "driftlightHidesIcon")
             default: break
@@ -144,6 +150,8 @@ enum DriftlightHost {
         }
         publish()
         watchKeys()
+        _ = LastApp.shared
+        PadEngine.shared.start()
     }
 
     // MARK: one settings window, see UnifiedSidebar.swift

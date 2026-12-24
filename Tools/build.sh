@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 version=v3.4.7 commit=2ae34b78335ac67be9c3488a503aab13477e8551
 [ -d upstream ] || git -c advice.detachedHead=false clone -q --depth 1 --branch "$version" https://github.com/vorssaint/vorssaint-utils.git upstream
 [ "$(git -C upstream rev-parse HEAD)" = "$commit" ] || { echo "tools: upstream/ is not $version ($commit)"; exit 1; }
-app="build/Driftlight Tools.app"; want=$(cat patch.py DriftlightHost.swift ../Sources/Driftlight/Shared/UnifiedSidebar.swift icons.swift build.sh <(git -C upstream rev-parse HEAD) | shasum | cut -d' ' -f1)
+app="build/Driftlight Tools.app"; want=$(cat patch.py DriftlightHost.swift PadEngine.swift PadRunner.swift ../Sources/Driftlight/Shared/{UnifiedSidebar,Pad,PadPicture,PadTemplates,Knock}.swift icons.swift build.sh <(git -C upstream rev-parse HEAD) | shasum | cut -d' ' -f1)
 if [ -d "$app" ] && [ "$(cat build/stamp 2>/dev/null)" = "$want" ]; then echo "tools: up to date"; exit 0; fi
 id=$(security find-identity -v -p codesigning | awk '/Apple Development/ && !f {print $2; f=1}')
 team=none

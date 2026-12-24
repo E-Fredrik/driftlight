@@ -552,6 +552,7 @@ extension LyricStage {
         loose = []
         lighten(line, for: begin + whole - CACurrentMediaTime())
         journey = trip
+        scene.film(landed: begin + whole)
         quietUntil = begin + whole  // a beat would bump only one half of it
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin + whole - CACurrentMediaTime()) + 0.3) { [weak cloth, weak line] in  // the copies have done their work
             cloth?.removeFromSuperlayer()

@@ -8,7 +8,7 @@ import CoreImage
 // bare text over the wallpaper. Everything is Core Animation with begin times, so nothing runs between line changes.
 
 enum Look: String, CaseIterable {
-    case videoPop, videoFocus, videoLetters, videoBehind, videoFreeze, videoPanels, videoShot, vinyl, sakura, metro, eclipse, fireflies, equalizer, nocturne, tide, hush, cadence, contact, classic, letters, frame, echo, flow, page, tiles, pop, neon, marquee, tunnel, karaoke, cutout, rhyme, comic, terminal, subtitle, depth, glass, poster, film, orbit, sticker, ribbon, flap, letter, fog, bubbles, arcade, stars, aurora, ink, papercut, lava, neonsign, chalk, sheet, billboard, collage, solo, arc, rise, drop, stretch, ramp, warp, marker, prism, cuts, polaroid, roadsign, receipt, bulbs, persona, callcard
+    case videoPop, videoFocus, videoLetters, videoBehind, videoFreeze, videoPanels, videoShot, vinyl, sakura, metro, eclipse, fireflies, equalizer, nocturne, tide, hush, cadence, contact, classic, letters, frame, echo, flow, page, tiles, pop, neon, marquee, tunnel, karaoke, cutout, rhyme, comic, terminal, subtitle, depth, glass, poster, film, orbit, sticker, ribbon, flap, letter, fog, bubbles, arcade, stars, aurora, ink, papercut, lava, neonsign, chalk, sheet, billboard, collage, solo, arc, rise, drop, stretch, ramp, warp, marker, prism, cuts, polaroid, roadsign, receipt, bulbs, persona, callcard, code
     /// Album scenes share a measured layout and have their own motion.
     var isAlbum: Bool { [.vinyl, .sakura, .metro, .eclipse, .fireflies, .equalizer, .nocturne, .tide, .hush, .cadence].contains(self) }
     var stacks: Bool { [.contact, .polaroid, .collage, .sticker].contains(self) }
@@ -76,6 +76,7 @@ enum Look: String, CaseIterable {
         case .bulbs: return "Theatre lights"
         case .persona: return "Persona style"
         case .callcard: return "Calling card"
+        case .code: return "Code editor"
         case .ribbon: return "Audio ribbon"
         case .flap: return "Split-flap board"
         case .letter: return "Handwritten letter"
@@ -295,6 +296,7 @@ final class LookScene {
         }
         ink = inkColor(look)
         let old = line
+        let pose = look == .code ? freezeCamera() : nil  // the editor goes on from where its camera was
         let g = CALayer()
         let phrase = CALayer()
         phrase.name = "phrase"
@@ -303,7 +305,7 @@ final class LookScene {
         g.frame = CGRect(origin: .zero, size: area.size)
         if hud.superlayer === clip { hud.removeFromSuperlayer() }  // an older card keeps its own until it has faded
         hud = CALayer(); hud.name = "hud"; hud.frame = phrase.frame; hudPad = (0, 0)
-        if eff == .wallpaper && !look.isCore {
+        if eff == .wallpaper && !look.isCore && look != .code {  // the editor's camera moves all the time: its shadows are painted into the type
             for l in [g, hud] { l.shadowColor = NSColor.black.cgColor; l.shadowOpacity = 0.55; l.shadowRadius = u * 0.02; l.shadowOffset = CGSize(width: 0, height: -2) }
         }
         if !quiet { phraseIndex = (phraseIndex + 1) % 4 }
@@ -346,6 +348,7 @@ final class LookScene {
         case .bulbs: buildBulbs(g)
         case .persona: buildPersona(g)
         case .callcard: buildCallingCard(g)
+        case .code: buildCode(g, c.history, next)
         case .ribbon: buildRibbon(g)
         case .flap: buildFlap(g)
         case .letter: buildLetter(g, c.history)
@@ -390,6 +393,14 @@ final class LookScene {
             clip.addSublayer(phrase)
             let covered = look == .videoBehind && video != nil && roman.isEmpty && trans.isEmpty  // the singer can hide words: repeat the line small, in front
             compose(readings(covered ? cur : roman, trans), in: g, clip: phrase)
+            if look == .code {
+                if let notes = phrase.sublayers?.first(where: { $0.name == "readings" }) {  // they go along with the camera, or the code would run over them
+                    let spot = g.convert(notes.position, from: phrase)
+                    notes.transform = CATransform3DConcat(notes.transform, CATransform3DInvert(g.transform)); notes.position = spot
+                    g.addSublayer(notes)
+                }
+                board = g; cameraFrom = pose; film()
+            }
             if lively && c.hit == nil && (look == .marquee || look == .karaoke), let row = g.sublayers?.first {
                 if let lane = c.lane {  // both screens have this height, so the strip runs on
                     let at = row.convert(CGPoint(x: 0, y: row.bounds.midY), to: phrase).y, reach = u * 0.14
@@ -403,7 +414,7 @@ final class LookScene {
             }
             if !quiet {
                 let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0; fade.toValue = 1; fade.duration = c.hit != nil ? 0.03 : c.edit || c.arrive > 0 ? 0.12 : 0.26
+                fade.fromValue = 0; fade.toValue = 1; fade.duration = c.hit != nil || pose != nil ? 0.03 : c.edit || c.arrive > 0 ? 0.12 : 0.26
                 if c.arrive > 0 { fade.beginTime = born + c.arrive; fade.fillMode = .backwards }
                 if c.hit == nil && c.edit && calm && !reduce && !look.stacks && look != .videoBehind {
                     let glide = CABasicAnimation(keyPath: "position.x")
@@ -444,7 +455,7 @@ final class LookScene {
                 CATransaction.commit()
                 prev = old
             } else if lively && (lastLook == .ramp || lastLook == .warp) { speedOut(old, zoom: lastLook == .warp)
-            } else { fade(old, c.hit != nil ? 0.08 : c.edit ? 0.14 : 0.26) }
+            } else { fade(old, c.hit != nil || pose != nil ? 0.08 : c.edit ? 0.14 : 0.26) }  // the editor's old line is in the new one already, a row higher
         }
         if c.hit != nil {  // nothing older stands around while it lands
             keepsakes.forEach { fade($0, 0.1) }; keepsakes = []
@@ -810,6 +821,7 @@ final class LookScene {
         case .cutout: return solid(0.07, 0.07, 0.09)
         case .rhyme: return solid(0.05, 0.06, 0.12)
         case .terminal: return solid(0.02, 0.05, 0.03)
+        case .code: return solid(0.025, 0.027, 0.032)
         case .depth: return gradient([tone(srgbRed: 0.10, green: 0.10, blue: 0.14, alpha: 1), tone(srgbRed: 0.02, green: 0.02, blue: 0.04, alpha: 1)], radial: true)
         case .subtitle:
             return mesh(alpha: 1, dark: 0.6)
@@ -1672,6 +1684,332 @@ final class LookScene {
         }
     }
 
+    // MARK: code editor
+
+    /// What a stretch of code is, which decides its colour.
+    enum CodeInk { case keyword, name, call, string, plain }
+    /// `word` is the lyric word it shows; the rest is the code around the words.
+    struct CodePiece: Equatable { var s: String, ink: CodeInk, word: Int? = nil, gap = false }
+
+    /// A lyric line written as code: its first words become a name in camel case, the others a string, broken into rows of about `cols`
+    /// characters. The same line always comes out the same, so it can be drawn again as history.
+    static func codeRows(_ line: String, cols: Int) -> [[CodePiece]] {
+        let toks = lyricTokens(line), n = toks.count
+        let form = line.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 3 }
+        let bare = toks.map { $0.text.filter { $0.isLetter || $0.isNumber } }
+        var k = 0, used = 0
+        if bare.first?.first?.isLetter == true {  // a name cannot start with a digit
+            let whole = n <= 4 && bare.reduce(0) { $0 + $1.count } <= 18
+            while k < (whole ? n : min(4, n - 1)), !bare[k].isEmpty, k == 0 || whole || used + bare[k].count <= 14 { used += bare[k].count; k += 1 }
+        }
+        let name = (0..<k).map { i in CodePiece(s: i == 0 ? bare[i].lowercased() : bare[i].prefix(1).uppercased() + bare[i].dropFirst().lowercased(), ink: form == 1 ? .call : .name, word: i) }
+        func word(_ s: String, _ ink: CodeInk) -> CodePiece { CodePiece(s: s, ink: ink, word: nil) }
+        let object = [word("song", .name), word(".", .plain)]
+        if k == n, n > 0 {
+            switch form {
+            case 0: return [[word("const ", .keyword)] + name + [word(" = ", .plain), word("true", .keyword), word(";", .plain)]]
+            case 1: return [object + name + [word("();", .plain)]]
+            default: return [[word("await ", .keyword)] + name + [word("();", .plain)]]
+            }
+        }
+        var rows: [[CodePiece]]
+        switch k == 0 ? 3 : form {
+        case 0: rows = [[word("const ", .keyword)] + name + [word(" =", .plain)]]
+        case 1: rows = [object + name + [word("(", .plain)]]
+        case 2: rows = [[word("const ", .keyword)] + name + [word(" = () ", .plain), word("=>", .keyword)]]
+        default: rows = [object + [word("sing", .call), word("(", .plain)]]
+        }
+        var row = [word("  \"", .string)], width = 3
+        for i in k..<n {
+            let s = toks[i].text.replacingOccurrences(of: "\"", with: "'"), w = s.unicodeScalars.reduce(0) { $0 + ($1.value > 0x2E7F ? 2 : 1) }
+            if width > 3, width + w + 4 > cols { rows.append(row + [word("\"", .string), word(" +", .plain)]); row = [word("  \"", .string)]; width = 3 }
+            row.append(CodePiece(s: s, ink: .string, word: i, gap: width > 3 && toks[i].space)); width += w + 1
+        }
+        rows.append(row + [word("\"", .string), word(k == 0 || form == 1 ? ");" : ";", .plain)])
+        return rows
+    }
+    /// What the suggestion list calls a line.
+    private static func codeName(_ line: String) -> String {
+        let s = codeRows(line, cols: 99).first?.filter { $0.word != nil }.map(\.s).joined() ?? ""
+        return s.count > 20 ? s.prefix(19) + "…" : s
+    }
+
+    private func codeColor(_ ink: CodeInk) -> NSColor {
+        switch ink {
+        case .keyword: return tone(srgbRed: 1, green: 0.5, blue: 0.46, alpha: 1)
+        case .name: return tone(srgbRed: 0.48, green: 0.77, blue: 1, alpha: 1)
+        case .call: return tone(srgbRed: 0.83, green: 0.68, blue: 1, alpha: 1)
+        case .string: return tone(srgbRed: 1, green: 0.67, blue: 0.32, alpha: 1)
+        case .plain: return NSColor(srgbRed: 0.86, green: 0.88, blue: 0.92, alpha: 1)
+        }
+    }
+    /// Code type with its glow (or, over the wallpaper, a dark edge) painted in: nothing has to be blurred while the camera moves.
+    private func codeText(_ s: String, _ size: CGFloat, _ color: NSColor, weight: NSFont.Weight = .medium, glow: NSColor? = nil) -> NSMutableAttributedString {
+        let a = NSMutableAttributedString(string: s, attributes: [.font: font(size, weight, false, true), .foregroundColor: color])
+        guard glow != nil || mode == .wallpaper else { return a }
+        let sh = NSShadow(); sh.shadowOffset = .zero
+        sh.shadowBlurRadius = size * (glow == nil ? 0.14 : 0.34) * scale; sh.shadowColor = glow ?? NSColor.black.withAlphaComponent(0.6)
+        a.addAttribute(.shadow, value: sh, range: NSRange(location: 0, length: a.length))
+        return a
+    }
+    /// Puts type with its left edge at `x` and its middle at `y`; `bleed` marks what is not part of the lyric and may leave the screen.
+    @discardableResult private func put(_ a: NSAttributedString, _ x: CGFloat, _ y: CGFloat, in g: CALayer, bleed: Bool = true) -> LyricText {
+        let b = a.boundingRect(with: CGSize(width: 10_000, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading]).size
+        let l = LyricText(a, box: CGRect(x: x, y: y - ceil(b.height) / 2, width: ceil(b.width) + 2, height: ceil(b.height)), scale: scale * 1.2)  // the camera comes close
+        if bleed { l.name = "bleed" }
+        g.addSublayer(l)
+        return l
+    }
+    /// Sets `path` at each of these moments (seconds of the line, in order). A moment that is over counts as where it starts.
+    private func steps(_ l: CALayer, _ path: String, _ events: [(t: Double, v: Any)], smooth: Bool = false) {
+        guard let first = events.first, let last = events.last, last.t > 0 else { return }
+        let ahead = [(t: 0.0, v: events.last { $0.t <= 0 }?.v ?? first.v)] + events.filter { $0.t > 0 }, total = last.t + 0.05
+        let a = CAKeyframeAnimation(keyPath: path)
+        a.values = ahead.map(\.v) + (smooth ? [last.v] : [])
+        a.keyTimes = (ahead.map { $0.t / total } + [1]).map { NSNumber(value: $0) }
+        a.calculationMode = smooth ? .linear : .discrete; a.duration = total; a.beginTime = born; a.fillMode = .backwards
+        l.add(a, forKey: "steps." + path)
+    }
+
+    /// The song is a file in a code editor and the line is typed into it: glowing letters, sparks at the cursor, a list of suggestions that
+    /// knows the next line, a log of the words below. The camera (`film`) comes close, follows the cursor and backs off at the end.
+    private func buildCode(_ g: CALayer, _ history: [String], _ next: String) {
+        let size = min(u * 0.062, area.width * 0.05), lh = size * 1.55, cw = codeText("M", size, .white).size().width
+        let x0 = area.width * 0.2, y0 = u * 0.52, cols = max(14, Int(area.width * 0.66 / cw))
+        let cur = (last?.2 ?? words.joined(separator: " ")), rows = Self.codeRows(cur, cols: cols)
+        let over = mode == .wallpaper, read = last.map { !$0.5.isEmpty || !$0.6.isEmpty } ?? false, file = (LyricStage.title.isEmpty ? "song" : String(LyricStage.title.prefix(16))) + ".ts"
+        let gray = over ? NSColor.white.withAlphaComponent(0.8) : NSColor(srgbRed: 0.62, green: 0.66, blue: 0.72, alpha: 0.6), small = size * 0.36
+        func rowY(_ r: Int) -> CGFloat { y0 - lh * CGFloat(r) }
+        let endY = rowY(rows.count - 1), listH = size * 3.5, logTop = min(u * 0.2, endY - lh * 0.7 - listH - size * 0.4), top = u * 1.0
+
+        // the window
+        let room = CALayer(); room.name = "bleed"; g.addSublayer(room)
+        let sheet = CGRect(x: -area.width * 0.03, y: logTop - size * 3.6, width: area.width * 1.06, height: top + size * 1.1 - (logTop - size * 3.6))
+        if !over {
+            let back = panel(sheet, tone(srgbRed: 0.066, green: 0.07, blue: 0.08, alpha: 1), radius: size * 0.25, in: room)
+            back.borderColor = NSColor.white.withAlphaComponent(0.09).cgColor; back.borderWidth = 1
+            _ = panel(CGRect(x: sheet.minX, y: top, width: sheet.width, height: size * 1.1), NSColor.white.withAlphaComponent(0.035), radius: 0, in: room)
+            if !read { _ = panel(CGRect(x: x0 - size * 2.2, y: logTop + size * 0.45, width: sheet.maxX - x0 + size * 2.2, height: 1), NSColor.white.withAlphaComponent(0.08), radius: 0, in: room) }
+        }
+        let tabs = codeText("TS ", small, codeColor(.name)); tabs.append(codeText(file, small, .white)); tabs.append(codeText("      TS archive.ts      ≡ lyrics.txt", small, gray))
+        put(tabs, x0 - size * 1.4, top + size * 0.55, in: room)
+        put(codeText("src  ›  songs  ›  \(file)  ›  \(Self.codeName(cur))", small * 0.9, gray), x0 - size * 1.4, top - size * 0.35, in: room)
+        let side = ["▾ src", "  ▾ songs", "      " + file, "      archive.ts", "  ▸ covers", "  ▸ moods", "lyrics.txt", "player.json"]
+        for (i, s) in side.enumerated() { put(codeText(s, small * 0.9, gray), sheet.minX + size * 0.4, top - size * (0.35 + 0.52 * CGFloat(i)), in: room) }
+        let map = CAShapeLayer(), bars = CGMutablePath()  // the file seen from far away, at the right
+        for (i, l) in (history.suffix(14) + [cur]).enumerated() { bars.addRect(CGRect(x: CGFloat(i % 2) * size * 0.12, y: -CGFloat(i) * size * 0.16, width: min(CGFloat(l.count), 34) * size * 0.032, height: size * 0.07)) }
+        map.path = bars; map.fillColor = codeColor(.string).withAlphaComponent(0.45).cgColor; map.position = CGPoint(x: sheet.maxX - size * 1.5, y: top - size * 0.4)
+        room.addSublayer(map)
+
+        // the file: what was sung stands above, and everything moves up when a line is added
+        let doc = CALayer(); doc.frame = g.bounds; g.addSublayer(doc)
+        let past = CALayer(); past.name = "bleed"; past.frame = doc.bounds; doc.addSublayer(past)
+        var above: [[CodePiece]] = history.isEmpty
+            ? [[CodePiece(s: "import ", ink: .keyword), CodePiece(s: "* ", ink: .plain), CodePiece(s: "as ", ink: .keyword), CodePiece(s: "song ", ink: .name), CodePiece(s: "from ", ink: .keyword), CodePiece(s: "\"./archive\"", ink: .string), CodePiece(s: ";", ink: .plain)], []] : []
+        for l in history.suffix(4) { above += Self.codeRows(l, cols: cols) + [[]] }
+        let before = history.reduce(2) { $0 + Self.codeRows($1, cols: cols).count + 1 }
+        for r in 1...max(1, Int((top - size * 1.0 - y0) / lh)) where r <= above.count {
+            let row = NSMutableAttributedString(), fade = 0.62 - 0.07 * CGFloat(r)
+            for p in above[above.count - r] { row.append(codeText((p.gap ? " " : "") + p.s, size, codeColor(p.ink).withAlphaComponent(over ? min(1, fade + 0.25) : fade))) }
+            if row.length > 0 { put(row, x0, rowY(-r), in: past) }
+        }
+        for r in -4..<(rows.count + 1) where before + r > 0 && rowY(r) < top - size { put(codeText("\(before + r)", small, r >= 0 && r < rows.count ? .white : gray), x0 - size * 1.4, rowY(r), in: past) }
+        if let l = history.last, lastLook == .code, !quiet, !reduce, line != nil {
+            let a = CABasicAnimation(keyPath: "position.y"); a.isAdditive = true; a.fromValue = -lh * CGFloat(Self.codeRows(l, cols: cols).count + 1); a.toValue = 0
+            a.duration = 0.34 / rate; a.beginTime = born; a.fillMode = .backwards; a.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+            doc.add(a, forKey: "scroll")
+        }
+
+        // the line itself
+        func began(_ i: Int) -> Double { d[i] - 0.05 }
+        var caret: [(t: Double, p: CGPoint)] = [], strips: [CALayer] = []
+        let marks = CALayer(); marks.name = "bleed"; marks.frame = doc.bounds; doc.insertSublayer(marks, below: past)
+        let bar = panel(CGRect(x: x0 - size * 2, y: 0, width: sheet.maxX - x0 + size * 2, height: lh), (over ? NSColor.black : codeColor(.name)).withAlphaComponent(over ? 0.34 : 0.07), radius: 0, in: marks)
+        bar.position.y = endY
+        var barAt: [(t: Double, v: Any)] = [], clock = -1.0
+        for (r, row) in rows.enumerated() {
+            let y = rowY(r), opens = max(clock, row.compactMap(\.word).first.map { began($0) - 0.16 } ?? clock)
+            var x = x0
+            let strip = panel(CGRect(x: x0 - size * 0.1, y: y - size * 0.72, width: 0, height: size * 1.44), (codeColor(row.first { $0.word != nil }?.ink ?? .name).blended(withFraction: over ? 0.8 : 0, of: .black) ?? .black).withAlphaComponent(over ? 0.5 : 0.17), radius: size * 0.1, in: marks)
+            var grows: [(t: Double, v: Any)] = [(opens, 0.0)]
+            barAt.append((opens, y)); caret.append((opens, CGPoint(x: x, y: y))); clock = opens
+            for p in row {
+                if p.gap { x += cw }
+                let c = codeColor(p.ink), a = codeText(p.s, size, p.word == nil ? c : lighter(c), weight: p.word == nil ? .medium : .bold, glow: p.word == nil ? nil : c.withAlphaComponent(0.9))
+                let w = a.size().width, l = put(a, x, y, in: doc, bleed: p.s.allSatisfy { $0 == " " })
+                if let i = p.word {
+                    let n = p.s.count, s = max(clock, began(i)), e = i < words.count - 1 ? max(began(i + 1), s + 0.08) : max(d[words.count], s + 0.4), each = min(e - s, 0.12 + 0.11 * Double(n)) / Double(n)
+                    let chars = CTLineCreateWithAttributedString(a)
+                    var types: [(t: Double, v: Any)] = [(s - 0.001, 0.0)], utf = 0, reach: CGFloat = 0
+                    for (k, ch) in p.s.enumerated() {
+                        utf += String(ch).utf16.count
+                        let edge = k == n - 1 ? w : CTLineGetOffsetForStringIndex(chars, utf, nil), t = s + Double(k) * each
+                        reach = edge > reach && edge < w ? edge : max(reach, w * CGFloat(k + 1) / CGFloat(n))  // right to left script has no edge that grows
+                        types.append((t, k == n - 1 ? l.bounds.width : l.room + reach)); grows.append((t, x - x0 + reach + size * 0.2)); caret.append((t, CGPoint(x: x + reach, y: y)))
+                    }
+                    clock = s + Double(n - 1) * each + 0.03
+                    if clock > 0 {
+                        let mask = CALayer(); mask.backgroundColor = NSColor.black.cgColor; mask.anchorPoint = CGPoint(x: 0, y: 0.5)
+                        mask.bounds = l.bounds; mask.position = CGPoint(x: l.bounds.minX, y: l.bounds.midY)
+                        l.mask = mask; steps(mask, "bounds.size.width", types)
+                    }
+                } else {
+                    appear(l, clock); clock += 0.03
+                    grows.append((clock, x - x0 + w + size * 0.2)); caret.append((clock, CGPoint(x: x + w, y: y)))
+                }
+                x += w
+            }
+            strip.anchorPoint = CGPoint(x: 0, y: 0.5); strip.position.x = x0 - size * 0.1; strip.bounds.size.width = x - x0 + size * 0.2
+            steps(strip, "bounds.size.width", grows); strips.append(strip)
+            if !over, r < rows.count - 1 { strip.opacity = 0.35; steps(strip, "opacity", [(opens, 1.0), (clock + 0.1, 0.35)]) }  // the row being typed is the bright one
+        }
+        steps(bar, "position.y", barAt)
+        typed = caret
+
+        // the cursor, with sparks while it types
+        let hand = CALayer(); hand.name = "bleed"; hand.position = caret[caret.count - 1].p; doc.addSublayer(hand)
+        steps(hand, "position", caret.map { ($0.t, NSValue(point: $0.p)) })
+        let glow = CAGradientLayer(), tint = lighter(accent)
+        glow.type = .radial; glow.startPoint = CGPoint(x: 0.5, y: 0.5); glow.endPoint = CGPoint(x: 1, y: 1)
+        glow.colors = [tint.withAlphaComponent(0.5).cgColor, tint.withAlphaComponent(0.12).cgColor, tint.withAlphaComponent(0).cgColor]; glow.locations = [0, 0.4, 1]
+        glow.bounds = CGRect(x: 0, y: 0, width: size * 2.6, height: size * 2.6); glow.opacity = 0; hand.addSublayer(glow)
+        let stick = panel(CGRect(x: size * 0.1, y: -size * 0.6, width: max(2, size * 0.07), height: size * 1.2), .white, radius: 0, in: hand)
+        if lively {
+            let b = CAKeyframeAnimation(keyPath: "opacity"); b.values = [1.0, 0.0]; b.keyTimes = [0, 0.5, 1]; b.calculationMode = .discrete; b.duration = 1; b.beginTime = born + max(0, clock) + 0.4; b.repeatCount = .infinity
+            stick.add(b, forKey: "blink")
+        }
+        if !reduce, clock > 0 {
+            window(glow, max(0, caret[0].t), clock)
+            for i in 0..<18 {
+                let s = CALayer(), across = size * CGFloat.random(in: 0.04...0.15), long = Double.random(in: 0.3...0.6)
+                s.bounds = CGRect(x: 0, y: 0, width: across, height: across); s.cornerRadius = across / 2; s.backgroundColor = (i % 3 == 0 ? .white : tint).cgColor; s.opacity = 0
+                let fly = CABasicAnimation(keyPath: "position"), dim = CABasicAnimation(keyPath: "opacity"), both = CAAnimationGroup()
+                fly.fromValue = NSValue(point: CGPoint(x: 0, y: CGFloat.random(in: -0.3...0.3) * size)); fly.toValue = NSValue(point: CGPoint(x: CGFloat.random(in: -1.3...0.5) * size, y: CGFloat.random(in: -0.8...0.8) * size))
+                dim.fromValue = 1; dim.toValue = 0; both.animations = [fly, dim]; both.duration = long
+                both.beginTime = born + max(0, caret[0].t) + Double(i) * 0.03; both.repeatCount = Float(max(1, (clock - max(0, caret[0].t)) / long))
+                s.add(both, forKey: "spark"); hand.addSublayer(s)
+            }
+        }
+
+        // suggestions: this line, the next one, and two that were sung
+        var names: [String] = []
+        for l in [cur, next] + history.suffix(6).reversed() { let n = Self.codeName(l); if !n.isEmpty, !names.contains(n), names.count < 3 { names.append(n) } }
+        if names.isEmpty { names = ["sing"] }
+        let tiny = size * 0.48, step = size * 0.78, items = names.map { n -> NSMutableAttributedString in let a = codeText("ƒ ", tiny, codeColor(.call)); a.append(codeText(n, tiny, .white)); return a }
+        let wide = (items.map { $0.size().width }.max() ?? 0) + size * 3.2, list = CALayer(), high = step * CGFloat(names.count) + size * 0.75
+        list.name = "ornament"; list.bounds = CGRect(x: 0, y: 0, width: wide, height: high); list.anchorPoint = CGPoint(x: 0, y: 1); list.cornerRadius = size * 0.08
+        list.backgroundColor = tone(srgbRed: 0.09, green: 0.11, blue: 0.145, alpha: 0.97).cgColor; list.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor; list.borderWidth = 1
+        func itemY(_ i: Int) -> CGFloat { high - step * (CGFloat(i) + 0.5) }
+        let pick = panel(CGRect(x: 1, y: itemY(0) - step / 2, width: wide - 2, height: step), codeColor(.name).withAlphaComponent(0.26), radius: 0, in: list)
+        for (i, a) in items.enumerated() {
+            put(a, size * 0.25, itemY(i), in: list, bleed: false)
+            let kind = codeText("function", tiny * 0.72, gray); put(kind, wide - size * 0.25 - kind.size().width, itemY(i), in: list, bleed: false)
+        }
+        let foot = codeText("(function) \(names[0])(…)", tiny * 0.72, gray); put(foot, size * 0.25, size * 0.37, in: list, bleed: false)
+        if foot.size().width > wide - size * 0.5 { list.sublayers?.last?.removeFromSuperlayer() }
+        if !next.isEmpty, names.count > 1, names[1] == Self.codeName(next) { pick.position.y = itemY(1); steps(pick, "position.y", [(0, itemY(0)), (max(0.01, clock + 0.15), itemY(1))]) }  // sung: on to the next
+        func beside(_ p: CGPoint) -> CGPoint { CGPoint(x: min(p.x + size * 0.35, max(x0, area.width * 0.97 - wide)), y: p.y - size * 0.85) }
+        list.position = beside(caret[caret.count - 1].p)
+        steps(list, "position", caret.map { ($0.t, NSValue(point: beside($0.p))) }, smooth: true)
+        if !quiet { appear(list, max(0, caret[0].t) + 0.12) }
+        doc.addSublayer(list)
+
+        // the log under the file: a request for every word. A reading or a translation takes its place
+        defer { g.position.x += (area.width * 0.5 - (x0 + max(strips.map(\.bounds.width).max() ?? 0, list.position.x + wide - x0) / 2)) * 0.8 }  // short lines come to the middle
+        guard !read else { return }
+        put(codeText("Terminal    Problems    Output    Debug Console    Ports", small * 0.9, gray), x0 - size * 1.4, logTop, in: room)
+        put(codeText("driftlight $ npm run dev", small * 0.9, gray), x0 - size * 1.4, logTop - size * 0.6, in: room)
+        let log = CALayer(), roll = CALayer(), lines = 3, each = size * 0.52
+        log.masksToBounds = true; log.frame = CGRect(x: x0 - size * 1.6, y: logTop - size * 0.9 - each * CGFloat(lines), width: area.width * 0.6, height: each * CGFloat(lines)); room.addSublayer(log)
+        roll.frame = log.bounds; log.addSublayer(roll)
+        var rolls: [(t: Double, v: Any)] = [(-1, log.bounds.midY)]
+        for (i, w) in words.enumerated() {
+            let t = began(i) + 0.05, a = codeText("GET ", small * 0.9, codeColor(.name).withAlphaComponent(0.8))
+            a.append(codeText("/api/lyrics/\(history.count + 1)?word=\(w.lowercased())  200  \(5 + (w.count * 7) % 13)ms", small * 0.9, gray))
+            appear(put(a, size * 0.2, log.bounds.height - each * (CGFloat(i) + 0.5), in: roll), t)
+            if i >= lines { rolls.append((t, log.bounds.midY + each * CGFloat(i - lines + 1))) }
+        }
+        roll.position.y = rolls[rolls.count - 1].v as? CGFloat ?? log.bounds.midY
+        steps(roll, "position.y", rolls)
+    }
+
+    /// Where the camera shows the cursor through the line, for the check: every moment's place on the screen.
+    func cursorOnScreen() -> [CGPoint] {
+        guard let g = board, let both = g.animation(forKey: "camera") as? CAAnimationGroup, let all = both.animations as? [CAKeyframeAnimation], all.count == 2,
+              let turns = all[0].values as? [NSValue], let spots = all[1].values as? [NSValue] else { return [] }
+        return turns.indices.map { i in
+            let t = Double(i) / Double(max(1, turns.count - 1)) * both.duration, m = turns[i].caTransform3DValue, o = spots[i].pointValue, p = typed.last { $0.t <= t }?.p ?? typed[0].p
+            let v = CGPoint(x: p.x - g.bounds.midX, y: p.y - g.bounds.midY)
+            return CGPoint(x: o.x + m.m11 * v.x + m.m21 * v.y, y: o.y + m.m12 * v.x + m.m22 * v.y)
+        }
+    }
+
+    private struct Pose { var t: CATransform3D, p: CGPoint }
+    private weak var board: CALayer?   // the editor of the line on screen
+    private var typed: [(t: Double, p: CGPoint)] = [], cameraFrom: Pose?
+    /// Stops the camera of the line that is leaving, and says where it stood.
+    private func freezeCamera() -> Pose? {
+        guard lastLook == .code, line != nil, let b = board else { return nil }
+        let now = b.presentation() ?? b, pose = Pose(t: now.transform, p: now.position)
+        b.transform = pose.t; b.position = pose.p; b.removeAnimation(forKey: "camera")
+        return pose
+    }
+    /// The editor's camera: from where it was to close by the cursor, along with it, and back to rest once the line is typed. At rest the
+    /// whole line stands inside the screen. `landed`: the words fly over from another screen until then, so the camera waits for them.
+    func film(landed: CFTimeInterval? = nil) {
+        guard let g = board, curLook == .code, !hitting, !reduce, let end = typed.last?.t, end > 0 else { return }
+        let rest = Pose(t: g.transform, p: g.position), c = CGPoint(x: g.bounds.midX, y: g.bounds.midY)
+        let wait = max(0, (landed ?? born) - born), far = end + 0.3, fps = 30.0, count = Int(min(far + 1.6, 40) * fps)
+        guard wait < far else { g.removeAnimation(forKey: "camera"); return }
+        let read = g.sublayers?.contains { $0.name == "readings" } == true  // a wide translation has to stay on the screen
+        let close: CGFloat = calm ? 1.1 : read ? 1.15 : 1.5, pull: CGFloat = calm || read ? 0.3 : 0.8, aim = CGPoint(x: area.width * 0.55, y: u * 0.5)
+        func cursor(_ t: Double) -> CGPoint {  // seen from the middle of the editor
+            let p = typed.last { $0.t <= t }?.p ?? typed[0].p, v = CGPoint(x: p.x - c.x, y: p.y - c.y)
+            return CGPoint(x: rest.t.m11 * v.x + rest.t.m21 * v.y, y: rest.t.m12 * v.x + rest.t.m22 * v.y)
+        }
+        func at(_ t: Double) -> (z: CGFloat, x: CGFloat, y: CGFloat) {  // where it wants to be
+            guard t >= wait, t < far else { return (1, 0, 0) }
+            let q = cursor(t + 0.2)  // a little ahead: the way back to a new row is long
+            let seen = CGPoint(x: rest.p.x + q.x, y: rest.p.y + q.y), to = CGPoint(x: seen.x + (aim.x - seen.x) * pull, y: seen.y + (aim.y - seen.y) * pull)
+            return (close, to.x - close * q.x - rest.p.x, to.y - close * q.y - rest.p.y)
+        }
+        var s: (z: CGFloat, x: CGFloat, y: CGFloat) = quiet && landed == nil ? at(0) : (1, 0, 0), way: [(z: CGFloat, x: CGFloat, y: CGFloat)] = [], poses: [NSValue] = [], spots: [NSValue] = []
+        let from = landed == nil ? cameraFrom : nil
+        var mid = s  // smoothed twice, so it neither starts nor stops with a jerk
+        for i in 0...count {
+            let t = Double(i) / fps, w = at(t), k = CGFloat(1 - exp(-1 / fps / (t < far ? 0.14 : 0.22)))
+            mid = (mid.z + (w.z - mid.z) * k, mid.x + (w.x - mid.x) * k, mid.y + (w.y - mid.y) * k)
+            s = (s.z + (mid.z - s.z) * k, s.x + (mid.x - s.x) * k, s.y + (mid.y - s.y) * k)
+            way.append(i == count ? (1, 0, 0) : s)
+        }
+        // At rest the cursor is always on the screen, and it moves in a straight line between there and where the camera is now: so there is
+        // a share of the way that keeps it in. The least of the moments around, then their average, is smooth and never more than that share.
+        let edge = CGPoint(x: area.width * 0.05, y: u * 0.05), near = 9
+        let share = way.indices.map { i -> CGFloat in
+            let q = cursor(Double(i) / fps), s = way[i]
+            func most(_ from: CGFloat, _ to: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { to > high ? max(0, (high - from) / (to - from)) : to < low ? max(0, (low - from) / (to - from)) : 1 }
+            return min(1, most(rest.p.x + q.x, rest.p.x + s.x + s.z * q.x, edge.x, area.width - edge.x), most(rest.p.y + q.y, rest.p.y + s.y + s.z * q.y, edge.y, u - edge.y))
+        }
+        func around<T>(_ a: [T], _ i: Int) -> ArraySlice<T> { a[max(0, i - near)...min(a.count - 1, i + near)] }
+        let least = share.indices.map { around(share, $0).min() ?? 1 }
+        for i in way.indices {
+            let t = Double(i) / fps, some = around(least, i), f = some.reduce(0, +) / CGFloat(some.count)
+            let s = (z: 1 + (way[i].z - 1) * f, x: way[i].x * f, y: way[i].y * f)
+            var m = CATransform3DConcat(rest.t, CATransform3DMakeScale(s.z, s.z, 1)), p = CGPoint(x: rest.p.x + s.x, y: rest.p.y + s.y)
+            if let from, t < 0.8 {
+                let x = CGFloat(1 - t / 0.8), old = x * x * (3 - 2 * x)
+                func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * old }
+                m.m11 = mix(m.m11, from.t.m11); m.m12 = mix(m.m12, from.t.m12); m.m21 = mix(m.m21, from.t.m21); m.m22 = mix(m.m22, from.t.m22)
+                p = CGPoint(x: mix(p.x, from.p.x), y: mix(p.y, from.p.y))
+            }
+            poses.append(NSValue(caTransform3D: m)); spots.append(NSValue(point: p))
+        }
+        let turn = CAKeyframeAnimation(keyPath: "transform"), go = CAKeyframeAnimation(keyPath: "position"), both = CAAnimationGroup()
+        turn.values = poses; go.values = spots; both.animations = [turn, go]; both.duration = Double(count) / fps; both.beginTime = born; both.fillMode = .backwards
+        for a in [turn, go] { a.duration = both.duration }
+        g.add(both, forKey: "camera")
+    }
+
     /// A translucent bar for quiet parts: the line in dim text that brightens word by word.
     private func buildSubtitle(_ g: CALayer) {
         let f = flowFit(u * 0.073, maxW: area.width * 0.9, maxH: u * 0.33, weight: .semibold, lineK: 1.15)
@@ -2510,7 +2848,7 @@ final class LookScene {
             var size = unit * (primary ? 0.031 : 0.028)
             let color = primary ? tint : NSColor.white.withAlphaComponent(0.88)
             while true {
-                let face = font(size, primary ? .semibold : .medium, curLook == .film, curLook == .terminal)
+                let face = font(size, primary ? .semibold : .medium, curLook == .film, curLook == .terminal || curLook == .code)
                 let text = NSAttributedString(string: value, attributes: [.font: face, .foregroundColor: color, .kern: size * 0.018])
                 let h = ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                                options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + 2

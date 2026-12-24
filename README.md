@@ -31,6 +31,8 @@ Choose **Lyric look** to pin a design or use **Looks played by Auto** to select 
 
 Vinyl shows the vinyl room for a few lines, with the words on its wall. Last train follows a passing train across a layered skyline. Cherry blossom and Fireflies add gentle movement at the edges of the scene. Eclipse pairs curved lettering with a luminous rim. Soundcheck follows the frequency wave when audio levels are available and uses a gentle repeating animation otherwise. In wallpaper mode each of these looks uses a small ornament above the words.
 
+Code editor types each line into a source file: the first words become a name, the rest a string, with sparks at the cursor, a suggestion list that shows the next line and a camera that follows the typing. It works full screen, on a card and over the wallpaper.
+
 Full screen takeover keeps the artwork behind the menu bar while fitting lyrics inside the usable display. Text over the wallpaper uses a smaller moving area. Romanization and English appear with the current line when available and enabled. They take the place of the next line preview.
 
 ## Music videos

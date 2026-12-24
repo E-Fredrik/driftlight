@@ -4,7 +4,7 @@ import QuartzCore
 
 /// `--photo-looks <wallpaper|card|takeover> <outdir> [look...]`: photographs looks offscreen, with their animations at an exact moment,
 /// so no window covers the desktop. Three lines per look, on a stand-in wallpaper.
-/// `HUSS_HIT=RUDE!` photographs the four power hits of that line instead, each over the look's scenery at `HUSS_MS` (milliseconds).
+/// `HUSS_MS` takes several moments (milliseconds, with commas), `HUSS_LINES="a|b"` your own lines. `HUSS_HIT=RUDE!` photographs the four power hits of that line instead, each over the look's scenery at `HUSS_MS` (milliseconds).
 func photoLooks(_ a: [String]) -> Bool {
     guard a.count >= 4, let mode = Backdrop(rawValue: a[2]), let gpu = MTLCreateSystemDefaultDevice() else {
         print("usage: --photo-looks <wallpaper|card|takeover> <outdir> [look...]"); return false
@@ -16,8 +16,8 @@ func photoLooks(_ a: [String]) -> Bool {
     let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
     td.usage = [.renderTarget, .shaderRead]; td.storageMode = .shared
     guard let texture = gpu.makeTexture(descriptor: td) else { return false }
-    let env = ProcessInfo.processInfo.environment, shout = env["HUSS_HIT"], moments = shout == nil ? [1000] : env["HUSS_MS"]?.split(separator: ",").compactMap { Int($0) } ?? [40, 90, 150, 260, 420, 1000]
-    let lines = shout.map { [String](repeating: $0, count: LookScene.hits) } ?? ["How many times you really called", "I'm walking home on this evening with nobody around", "Hello again"]
+    let env = ProcessInfo.processInfo.environment, shout = env["HUSS_HIT"], moments = env["HUSS_MS"]?.split(separator: ",").compactMap { Int($0) } ?? (shout == nil ? [1000] : [40, 90, 150, 260, 420, 1000])
+    let lines = shout.map { [String](repeating: $0, count: LookScene.hits) } ?? env["HUSS_LINES"]?.components(separatedBy: "|") ?? ["How many times you really called", "I'm walking home on this evening with nobody around", "Hello again"]
     for look in picked.isEmpty ? Look.allCases.filter({ $0 != .classic && !$0.usesVideo }) : picked {
         let root = CAGradientLayer()
         root.colors = [NSColor(srgbRed: 0.25, green: 0.42, blue: 0.62, alpha: 1).cgColor, NSColor(srgbRed: 0.72, green: 0.48, blue: 0.52, alpha: 1).cgColor]
@@ -36,7 +36,7 @@ func photoLooks(_ a: [String]) -> Bool {
             let c = LookContext(size: size, insets: NSEdgeInsets(top: 38, left: 0, bottom: 70, right: 0), scale: 1, mode: mode, accent: .systemPink,
                                 palette: [.systemPink, .systemYellow, .systemTeal], reduce: false, history: Array(lines.prefix(n)), cover: nil,
                                 calm: env["HUSS_LIVELY"] == nil, hit: shout == nil ? nil : n)
-            scene.show(look, c, line, n == 2 || shout != nil ? "" : lines[n + 1], (0...lyricTokens(line).count).map { Double($0) * 0.3 },
+            scene.show(look, c, line, n + 1 >= lines.count || shout != nil ? "" : lines[n + 1], (0...lyricTokens(line).count).map { Double($0) * 0.3 },
                        roman: n == 2 && shout == nil ? "a reading of the line" : "", trans: n == 2 && shout == nil ? "and its translation" : "", born: born)
             func display(_ l: CALayer) { l.displayIfNeeded(); l.sublayers?.forEach(display); l.mask.map(display) }
             display(root)
@@ -56,7 +56,7 @@ func photoLooks(_ a: [String]) -> Bool {
             up.translateBy(x: 0, y: size.height); up.scaleBy(x: 1, y: -1)  // Metal's first row is the bottom one
             up.draw(img, in: root.bounds)
             guard let photo = up.makeImage() else { return false }
-            try? NSBitmapImageRep(cgImage: photo).representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(look.rawValue)-\(n)\(shout == nil ? "" : String(format: "-%04d", ms)).png"))
+            try? NSBitmapImageRep(cgImage: photo).representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(look.rawValue)-\(n)\(moments.count == 1 ? "" : String(format: "-%04d", ms)).png"))
             }
         }
         scene.hide()

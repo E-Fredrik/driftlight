@@ -304,12 +304,12 @@ final class LyricStage: NSView {
     private func pool(_ tempo: Tempo) -> [Look] {
         let quiet = everLoud && (loud < 0.1 || (avgLoud > 0.05 && loud < avgLoud * 0.55))
         let loudPart = avgLoud > 0.05 && loud > avgLoud * 1.25
-        let calmLooks: [Look] = [.sakura, .fireflies, .eclipse, .vinyl, .nocturne, .tide, .hush, .contact, .polaroid, .arc, .marker, .classic, .prism, .solo, .rise, .subtitle, .page, .terminal, .depth, .neon, .film, .glass, .fog, .letter, .stars, .bubbles, .aurora, .ink, .sheet, .chalk, .papercut]
+        let calmLooks: [Look] = [.sakura, .fireflies, .eclipse, .vinyl, .nocturne, .tide, .hush, .contact, .polaroid, .arc, .marker, .classic, .prism, .solo, .rise, .subtitle, .page, .terminal, .code, .depth, .neon, .film, .glass, .fog, .letter, .stars, .bubbles, .aurora, .ink, .sheet, .chalk, .papercut]
         if quiet { return calmLooks }
         switch tempo {
         case .chill: return calmLooks + [.billboard, .karaoke, .cutout, .flow, .frame, .poster, .orbit, .ribbon, .marquee, .rhyme, .tunnel, .neonsign]
-        case .mid: return [.metro, .vinyl, .fireflies, .equalizer, .tide, .hush, .contact, .cadence, .classic, .marker, .prism, .cuts, .arc, .billboard, .collage, .solo, .rise, .stretch, .drop, .ramp, .warp, .comic, .letters, .karaoke, .cutout, .tiles, .pop, .flow, .poster, .sticker, .glass, .orbit, .ribbon, .flap, .arcade, .lava, .neonsign, .sheet, .frame, .echo, .rhyme, .marquee, .neon, .depth, .tunnel, .film, .stars, .ink]
-        case .hype: return loudPart ? [.equalizer, .metro, .cadence, .cuts, .prism, .solo, .collage, .drop, .stretch, .ramp, .warp, .billboard, .classic, .pop, .echo, .tunnel, .tiles, .letters, .frame, .comic, .sticker, .poster, .arcade, .flap, .ribbon, .lava] : [.metro, .vinyl, .equalizer, .cadence, .contact, .cuts, .collage, .solo, .drop, .stretch, .ramp, .warp, .billboard, .rise, .classic, .arc, .pop, .letters, .karaoke, .cutout, .comic, .flow, .sticker, .poster, .orbit, .arcade, .flap, .ribbon, .lava, .neonsign, .papercut]
+        case .mid: return [.metro, .vinyl, .fireflies, .equalizer, .tide, .hush, .contact, .cadence, .classic, .marker, .prism, .cuts, .arc, .billboard, .collage, .solo, .rise, .stretch, .drop, .ramp, .warp, .code, .comic, .letters, .karaoke, .cutout, .tiles, .pop, .flow, .poster, .sticker, .glass, .orbit, .ribbon, .flap, .arcade, .lava, .neonsign, .sheet, .frame, .echo, .rhyme, .marquee, .neon, .depth, .tunnel, .film, .stars, .ink]
+        case .hype: return loudPart ? [.code, .equalizer, .metro, .cadence, .cuts, .prism, .solo, .collage, .drop, .stretch, .ramp, .warp, .billboard, .classic, .pop, .echo, .tunnel, .tiles, .letters, .frame, .comic, .sticker, .poster, .arcade, .flap, .ribbon, .lava] : [.code, .metro, .vinyl, .equalizer, .cadence, .contact, .cuts, .collage, .solo, .drop, .stretch, .ramp, .warp, .billboard, .rise, .classic, .arc, .pop, .letters, .karaoke, .cutout, .comic, .flow, .sticker, .poster, .orbit, .arcade, .flap, .ribbon, .lava, .neonsign, .papercut]
         }
     }
 

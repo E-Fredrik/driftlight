@@ -210,6 +210,27 @@ func testScenes() -> Bool {
             }
         }
     }
+    // The code editor: every word is typed once and in order, a line always gives the same code, and the camera keeps the cursor in view.
+    for line in ["RUDE!", "I'm walking home", "They keep on dancing in the rain and snow", "99 problems", "♪", "\"Quoted\" words, (all) of them", "星が降る夜に歩いて帰る", "نور القمر", "Supercalifragilisticexpialidocious yes", String(repeating: "on and ", count: 20)] {
+        for cols in [14, 30, 60] {
+            let rows = LookScene.codeRows(line, cols: cols), n = lyricTokens(line).count
+            check(rows.flatMap { $0 }.compactMap(\.word) == Array(0..<n) && rows.allSatisfy { $0.contains { !$0.s.isEmpty } }, "code words of \(line.prefix(20))")
+            check(rows == LookScene.codeRows(line, cols: cols) && rows.joined().map(\.s).joined().filter { $0 == "\"" }.count % 2 == 0, "code of \(line.prefix(20)) is whole")
+        }
+        for (size, mode) in [(CGSize(width: 1512, height: 982), Backdrop.takeover), (CGSize(width: 1080, height: 1920), .wallpaper), (CGSize(width: 2560, height: 1080), .wallpaper), (CGSize(width: 1512, height: 982), .card)] { for calm in [true, false] { autoreleasepool {
+            let scene = LookScene(), n = lyricTokens(line).count
+            scene.host.frame = CGRect(origin: .zero, size: size)
+            var c = LookContext(size: size, insets: NSEdgeInsets(top: 38, left: 0, bottom: 70, right: 0), scale: 1, mode: mode, accent: .systemPink, palette: [], reduce: false, history: [], cover: nil, calm: calm)
+            for turn in 0..<2 {
+                scene.show(.code, c, line, "Next one", (0...n).map { Double($0) * 0.3 + 0.2 }, born: CACurrentMediaTime())
+                let seen = scene.cursorOnScreen(), box = mode == .card ? CGRect(x: 0, y: 0, width: size.width * 0.6, height: size.height * 0.7) : CGRect(origin: .zero, size: size)
+                check(!seen.isEmpty && seen.allSatisfy(box.contains), "camera loses the cursor: \(line.prefix(16)) \(mode) \(Int(size.width)) calm \(calm) turn \(turn): \(seen.first { !box.contains($0) } ?? .zero)")
+                c.history = [line]
+            }
+            scene.retime((0...n).map { Double($0) * 0.3 - 0.6 }); check(scene.shownLine != nil, "code after a clock correction")
+            scene.hide()
+        } } }
+    }
     do {  // giant words that are not on screen yet must not hold pictures: this look once took 600 MB
         let scene = LookScene(), size = CGSize(width: 1800, height: 1169)
         scene.host.frame = CGRect(origin: .zero, size: size)

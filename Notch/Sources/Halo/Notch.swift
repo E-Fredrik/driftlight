@@ -706,7 +706,7 @@ final class NotchController {
     func refresh() {
         let hidden = store.hideInCaptures
         stage.sharingType = hidden ? .none : .readOnly; sensor.sharingType = stage.sharingType
-        store.canAsk = store.notchOn && !store.away && !store.fullScreen && screen != nil && !(hidden && store.recorded)
+        store.canAsk = store.notchOn && !store.away && !store.fullScreen && screen != nil
         guard store.canAsk else {
             store.asks.forEach { $0.reply(nil) }  // nobody can see it here, so Claude asks in its own window
             hoverTask?.cancel(); hovering = false; dragging = false; stage.typing = false

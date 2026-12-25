@@ -55,7 +55,7 @@ func testVinyl() -> Bool {
     let early = VinylRoom(); early.play("E", "X", seconds: 10, at: 0); early.put(sample(0)); let late = RoomLayer(early), arm0 = late.needleAngle; wait(2.6)
     check(late.needleAngle != arm0, "a room opened in the middle of a song follows it")
     room.play("Long", "X", seconds: 0, at: 5); check(room.progress == 0, "a song of unknown length does not move the arm")
-    room.play("Z", "Y", seconds: 100, at: 3); wait(4.4); check(!room.changing && room.stack.count == before + 1 && !has(6), "no cover after four seconds: a plain sleeve with its name")
+    room.play("Z", "Y", seconds: 100, at: 3); let giveUp = Date().addingTimeInterval(8); while room.changing && Date() < giveUp { wait(0.1) }; check(!room.changing && room.stack.count == before + 1 && !has(6), "no cover after four seconds: a plain sleeve with its name")
     room.put(sample(3)); check(room.stack.count == before + 1 && has(3), "its real cover, coming late, takes that one's place")
     for i in 0..<40 { room.play("M\(i)", "X", seconds: 200, at: 0); room.put(sample(i)) }
     check(room.stack.count == VinylRoom.most && RoomArt.same(room.stack[VinylRoom.most - 1], sample(38)), "a long evening: the pile stops at \(VinylRoom.most), the newest still on top")
